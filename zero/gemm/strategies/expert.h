@@ -99,7 +99,11 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   x.q2f = q2on && hp.moe_std && ((T <= 8 && T < rg_min0) || !moe_rg_layer_ok(L) || !rg_fits);
   x.q2g = q2on && !x.q2f;
   const bool q2f = x.q2f, q2g = x.q2g;
-  const int tm = T == 1 && !q2g ? 1 : q2f ? (T <= 4 ? 4 : 8) : hp.moe_std ? (T <= 8 ? tm_dec : tm_std) : 16, n = T * NU;
+  // In two-pass verification many routed experts see just one token.
+  // Split longer runs in moe_scan instead of padding every expert to 4/8.
+  static const int verify_tm = getenv("ARC_IQ_VERIFY_TM") ? atoi(getenv("ARC_IQ_VERIFY_TM")) : 0;
+  const int q2_tm = T <= 8 && hp.hc && (verify_tm == 2 || verify_tm == 4) ? verify_tm : (T <= 4 ? 4 : 8);
+  const int tm = T == 1 && !q2g ? 1 : q2f ? q2_tm : hp.moe_std ? (T <= 8 ? tm_dec : tm_std) : 16, n = T * NU;
   x.tm = tm, x.n = n;
   // the tile count is only known on the GPU: launch for the most tiles possible (extra work-groups exit). A tile holds
   // at least one slot, so never more than the slots: 4 rows of 8 experts 32, not 40 (2026-12-12)
@@ -204,6 +208,12 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   const bool q2dn = q2gemm && msum_ && (L.ex_type[2] == GGML_Q4_K || L.ex_type[2] == GGML_Q5_K) &&
                     (q2dn_env >= 0 ? q2dn_env == 1 : gd.moe_q2_down);
   x.q2dn = q2dn;
+  // IQ rows have no min term. Reuse each decoded group's W8 rows for both
+  // passes, without requesting MSUM or the Q4_K/Q5_K layout.
+  static const bool iq_dn = getenv("ARC_IQ_DOWN") && atoi(getenv("ARC_IQ_DOWN")) == 1;
+  const bool iq_gemm_dn = iq_dn && q2gemm && T >= rg_max && !w8_requant(L.ex_type[2]) &&
+                          (L.ex_type[2] == GGML_IQ2_XS || L.ex_type[2] == GGML_IQ2_S ||
+                           L.ex_type[2] == GGML_IQ3_XXS);
   // (ARC_INK_MOE_GEMM=1: this layer's gate / up through decode + GEMM where its types take it; see ink_moe_gemm_on)
   // (integrated GPUs since 2026-12-02: from 1,024 rows by default (more than 1,023), the per-tile kernels below, where
   //  they are faster: the laptop's 125H at chunk 4096, per tile / GEMM: pp512 151 / 112-123, pp1024 141-143 /
@@ -282,7 +292,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                   "gate / up through decode + GEMM (ARC_INK_DOWN_RG=1; not the layers whose down is NVFP4)\n",
                   moe_rg_tm_want());
   const bool ink_dn = ink_g && !ink_rgd && ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
-  const bool rg_down = ink_rgd || (!ink_dn && !down_tile && rg_ok && !q2dn &&
+  const bool rg_down = ink_rgd || (!ink_dn && !down_tile && rg_ok && !q2dn && !iq_gemm_dn &&
                                    (rgx || q2g || T < rg_max || !gemm_ok || q8_rg));
   const bool use_gemm = !use_rg && gemm_ok && tm == 16 && T >= gemm_min;
   // (ARC_MOE_GEMM_PAD: gate / up alone through decode + GEMM, padded experts; their down stays on moe_rg, rg_down)
@@ -956,7 +966,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
       // (x.q2gemm, a two-pass model's gate / up (its down stays on moe_rg, plan_experts): the GEMM on the values, then
       //  on their residual (the quantizer's second rows, q2_aq_), added; the up projection into mh2_ and silu(gate) x up
       //  after both, as moe_rg does)
-      if (x.q2gemm && i == 2 && !x.q2dn) throw std::logic_error("moe_gemm: a two-pass model's down projection (moe_rg's)");
+      if (x.q2gemm && i == 2 && !x.q2dn && w8_requant(L.ex_type[i])) throw std::logic_error("moe_gemm: a two-pass model's down projection (moe_rg's)");
       for (int ps = 0; ps < (x.q2gemm ? 2 : 1); ++ps) {
         // (the down's second pass: the residual rows moe_quant wrote at q2m_hq_ / q2m_sc_, and their sums)
         cl_mem a = i == 2 ? (ps ? from(mhq_, q2m_hq_) : mhq_) : ps ? from(aq_, q2_aq_) : aq_;

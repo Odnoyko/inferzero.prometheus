@@ -880,6 +880,7 @@
   // take each product as (s x q) x x, the f32 rows' sums bit for bit at 320 bytes a superblock against 1,024
   // (2026-12-07; ARC_HC_Q8EXACT=0: f32 as before)
   // (a whole matrix falls back to f32 if one value does not come back: the load's log line says how many did)
+  int hc_exact4_n_ = 0;
   int hc_rows_n_[5] = {0, 0, 0, 0, 0};  // (the mixer matrices loaded as Q8_0 / Q8S / BF16 / f32 / Q8_0 not exact)
   int ple_file_n_ = 0;  // (precise mode's PLE matrices loaded as the file's weights, not f32 rows: load_exact)
   // (the Arc 140T / 130T: no f32 mixer rows at all, hc_q8exact below. A matrix neither Q8 form holds exactly, such as
@@ -944,7 +945,41 @@
     if (!hc_bf16()) return q8_weight();  // (Flash Next's Q8_0 rows of before, ARC_FN_HCBF16=0)
     const bool q8ok = hc_q8exact();
     const hcrows::Form form = hcrows::form(src, N, K, q8ok);
-    const bool requant = form == hcrows::Form::F32 && q8ok && hc_f32_rows_refused();  // (the 140T: requantized; above)
+    const bool f32_q8 = form == hcrows::Form::F32 && q8ok;
+    const bool q4k_up = f32_q8 && hp.hc && src.size() == 1 && src[0] && src[0]->type == GGML_Q4_K &&
+                        src[0]->dims[0] == (uint64_t)K && src[0]->dims[1] == (uint64_t)N && N == hp.hce();
+    // ARC_HC_EXACT4=1: keep the original Q4_K codes and the two f32 factors of each group (192 bytes a row: 8 float2,
+    // 16 uint2), no activation quantization. Exact.
+    static const bool q4_exact = getenv("ARC_HC_EXACT4") && atoi(getenv("ARC_HC_EXACT4")) == 1;
+    if (q4_exact && q4k_up && fn_precise() && K == 256 && hp.hc_lr == K) {
+      const std::vector<float> v = values();
+      std::vector<uint8_t> data((size_t)N * 192, 0);
+      for (int n = 0; n < N; ++n) {
+        DecodedSB sb;
+        decode_sb(GGML_Q4_K, src[0]->data + (size_t)n * 144, sb);
+        auto* dst = data.data() + (size_t)n * 192;
+        for (int b = 0; b < 8; ++b) {
+          float dm[2] = {sb.d * sb.sc[b], sb.dmin * sb.mn[b]};
+          memcpy(dst + b * 8, dm, 8);
+          for (int j = 32 * b; j < 32 * (b + 1); ++j) {
+            dst[64 + j / 2] |= sb.q[j] << (4 * (j % 2));
+            float x = dm[0] * sb.q[j] - dm[1];
+            if (memcmp(&x, &v[(size_t)n * K + j], sizeof x)) throw std::logic_error("HC Q4_K exact decode mismatch");
+          }
+        }
+      }
+      ++hc_exact4_n_;
+      GpuWeight w;
+      w.type = kHcQ4Exact;
+      w.N = N;
+      w.K = K;
+      w.raw = buf(data.size() + kRawSlack, nullptr);
+      if (w.raw) CL_CHECK(clEnqueueWriteBuffer(cl_.queue, w.raw, CL_TRUE, 0, data.size(), data.data(), 0, nullptr, nullptr));
+      return w;
+    }
+    // ARC_HC_Q4_UP=1: experimental lossy Q8_0 requantization of the Q4_K up projection of the Qwen4 HC mixer.
+    static const bool q4_up = getenv("ARC_HC_Q4_UP") && atoi(getenv("ARC_HC_Q4_UP")) == 1;
+    const bool requant = f32_q8 && (hc_f32_rows_refused() || (q4_up && q4k_up && K == hc_lr_pad()));  // (the 140T: requantized; above)
     ++hc_rows_n_[requant ? 4 : (int)form];
     if (requant || form == hcrows::Form::Q8) return q8_weight();
     if (form != hcrows::Form::Q8S) return hc_exact_weight(values, N, K, form == hcrows::Form::BF16);
@@ -962,6 +997,7 @@
   }
   static std::string hc_weight_defs(const GpuWeight& w) { return hc_wdefs((int)w.type); }
   static std::string hc_wdefs(int type) {
+    if (type == (int)kHcQ4Exact) return " -DHC_F32 -DHC_EXACT4";
     return type == GGML_F32 ? " -DHC_F32" : type == GGML_BF16 ? " -DHC_BF16" : type == (int)kHcQ8S ? " -DHC_Q8S" : "";
   }
   // rows of f32 values that came from BF16 (exact) stored back as BF16, for the -DHC_BF16 kernels

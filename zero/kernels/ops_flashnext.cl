@@ -367,9 +367,26 @@ inline float bf16sb_dot_v(__global const ushort* p, __local const float* x, int 
   return acc;
 }
 
+#ifdef HC_EXACT4
+// Reconstruct each f32 weight before its multiply-add. The fp16 base
+// times a 6-bit scale and a nibble is exact in f32 (at most 21 bits).
+inline float16 hc_unpack4(__global const float* p, int l) {
+  const float2 dm = vload2(l / 2, p);
+  const uint2 q = vload2(l, (__global const uint*)(p + 16));
+  float16 w;
+#pragma unroll
+  for (int j = 0; j < 16; ++j)
+    w[j] = dm.x * (float)((q[j / 8] >> (4 * (j % 8))) & 15u) - dm.y;
+  return w;
+}
+#endif
 inline float f32sb_dot(__global const float* p, __local const float* x, int nv) {
   const int lane = get_sub_group_local_id();
+#ifdef HC_EXACT4
+  const float16 q = hc_unpack4(p, lane);
+#else
   const float16 q = 16 * lane < nv ? vload16(lane, p) : (float16)0.0f;
+#endif
   const float w[16] = {q.s0, q.s1, q.s2, q.s3, q.s4, q.s5, q.s6, q.s7,
                        q.s8, q.s9, q.sa, q.sb, q.sc, q.sd, q.se, q.sf};
   float acc = 0.0f;
@@ -428,7 +445,11 @@ __kernel void hc_gemm_f32(__global const float* x, int ld_in, int K, int lo_in, 
       for (int c = 0; c < HCF_NB; ++c) {
         const int n = min(n0 + c, N - 1);
 #if defined(HC_F32)
+#ifdef HC_EXACT4
+        p[c] = (__global const float*)wq + (size_t)n * 48;
+#else
         p[c] = (__global const float*)wq + ((size_t)n * nsb + sb) * 256;
+#endif
 #elif defined(HC_BF16)
         p[c] = (__global const uint*)((__global const ushort*)wq + ((size_t)n * nsb + sb) * 256);
 #else
@@ -441,7 +462,11 @@ __kernel void hc_gemm_f32(__global const float* x, int ld_in, int K, int lo_in, 
         float wf[HCF_NB][16];
 #pragma unroll
         for (int c = 0; c < HCF_NB; ++c) {
+#ifdef HC_EXACT4
+          const float16 q = hc_unpack4(p[c], l);
+#else
           const float16 q = vload16(l, p[c]);
+#endif
           wf[c][0] = q.s0, wf[c][1] = q.s1, wf[c][2] = q.s2, wf[c][3] = q.s3, wf[c][4] = q.s4, wf[c][5] = q.s5;
           wf[c][6] = q.s6, wf[c][7] = q.s7, wf[c][8] = q.s8, wf[c][9] = q.s9, wf[c][10] = q.sa, wf[c][11] = q.sb;
           wf[c][12] = q.sc, wf[c][13] = q.sd, wf[c][14] = q.se, wf[c][15] = q.sf;
@@ -1200,7 +1225,9 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
 #pragma unroll
   for (int r = 0; r < HC_RT; ++r) m[r] = 0.0f;
   // (one superblock's dot of stream row n with xs[r], by the weights' type)
-#if defined(HC_F32)
+#if defined(HC_EXACT4)
+#define HC_UP_DOT(n, sb, r) f32sb_dot((__global const float*)wu + (size_t)(n) * 48, xs[r], 256)
+#elif defined(HC_F32)
 #define HC_UP_DOT(n, sb, r) f32sb_dot((__global const float*)wu + ((size_t)(n) * nsb + (sb)) * 256, xs[r] + (sb) * 256, LR - (sb) * 256)
 #elif defined(HC_BF16)
 #define HC_UP_DOT(n, sb, r) bf16sb_dot_v((__global const ushort*)wu + ((size_t)(n) * nsb + (sb)) * 256, xs[r] + (sb) * 256, LR - (sb) * 256)

@@ -47,7 +47,7 @@ extern char** environ;  // (the ARC_* switches in the warm-up marker: Engine::wa
 
 // (GpuWeight::type of the HC mixers' -DHC_Q8S rows, not a GGUF type: 16 f32 scales + 256 int8 a superblock, 320
 //  bytes; only hc_down1 / hc_up1 / hc_gemm_f32 read them, hc_rows.h q8s_rows)
-static constexpr uint32_t kHcQ8S = 1000;
+static constexpr uint32_t kHcQ8S = 1000, kHcQ4Exact = 1001;
 
 struct GpuWeight {
   uint32_t type = 0;  // GGUF type of the raw rows (BF16/F16/F32 matrices are requantized to Q8_0)
@@ -606,7 +606,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     return known[cl_.device_id] = tf;
   }
   static uint64_t raw_bytes(const GpuWeight& w) {
-    return (uint64_t)w.N * (w.K / 256) * (w.type == kHcQ8S ? 320 : gguf_sb_bytes(w.type));
+    return (uint64_t)w.N * (w.K / 256) * (w.type == kHcQ8S ? 320 : w.type == kHcQ4Exact ? 192 : gguf_sb_bytes(w.type));
   }
   std::map<std::string, double> prof_ms;
   std::map<std::string, int> prof_n;
@@ -1039,9 +1039,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         LOG_INF("inferzero: HC mixer matrices: %d as Q8_0, %d as Q8 with Q6_K's scales, %d as BF16, %d as f32 "
                 "(the Q8 forms by default; ARC_HC_Q8EXACT=0 would load f32)\n", hc_rows_n_[0], hc_rows_n_[1],
                 hc_rows_n_[2], hc_rows_n_[3]);
+      if (hc_exact4_n_ && !opt.dry)
+        LOG_INF("inferzero: %d HC matrices in exact packed Q4_K, f32 activations and sums\n", hc_exact4_n_);
       if (hc_rows_n_[4] && !opt.dry)
-        LOG_INF("inferzero: %d HC mixer matrices requantized to Q8_0 (the Arc 140T / 130T refuses f32 mixer rows: "
-                "they lost the GPU in hc_gemm_f32, #127)\n", hc_rows_n_[4]);
+        LOG_INF("inferzero: %d HC mixer matrices requantized to Q8_0 (%s)\n", hc_rows_n_[4],
+                hc_f32_rows_refused() ? "Arc 140T / 130T workaround, #127" : "ARC_HC_Q4_UP=1, lossy");
       if (ple_file_n_ && !opt.dry)
         LOG_INF("inferzero: %d PLE matrices as the file's own weights, not precise mode's f32 rows (the Arc 140T / "
                 "130T: f32 rows lost the GPU in hc_gemm_f32, #127)\n", ple_file_n_);
@@ -2164,7 +2166,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     const bool cap = q2mm_ && !q2_off_ && &w == &lm_head_ && hp.softcap > 0.0f;
     q2_nocap_ = cap;
     // (one token: the GEMV runs both passes over one read of the weights, -DQ2F; it says so in q2_fused_)
-    q2_fuse_ = q2mm_ && !q2_off_ && cur_T_ <= 4;  // (2-4 tokens: gemv_mt_v only, see matmul1)
+    static const bool mt5 = getenv("ARC_PRECISE_MT") && atoi(getenv("ARC_PRECISE_MT")) == 1;
+    q2_fuse_ = q2mm_ && !q2_off_ && (cur_T_ <= 4 || (mt5 && hp.hc && cur_T_ == 5));
     q2_fused_ = false;
     matmul1(name, w, Mp, C, ldc, c_off, acc, act32);
     q2_fuse_ = false;

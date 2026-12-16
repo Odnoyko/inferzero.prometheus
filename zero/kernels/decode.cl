@@ -1732,6 +1732,19 @@ __kernel void gemv(__global const uchar* raw, int N, int K, __global const uint*
 #endif
 }
 
+// -DQ2F (two-pass mode, built with TB = 2 x the tokens): slots TB / 2 .. TB - 1 are the residuals of tokens 0 ..
+// TB / 2 - 1 (at -DQ2_AQ / -DQ2_SC), each slot computed as before; the store adds a token's residual sum to its value
+// as the second launch did. Otherwise slot t is token min(t, T - 1).
+#ifdef Q2F
+#define MT_TH (TB / 2)
+#define MT_TOK(t) min((t) % MT_TH, T - 1)
+#define MT_APO(t) (((t) >= MT_TH ? Q2_AQ / 4 : 0) + (size_t)MT_TOK(t) * K4)
+#define MT_SCO(t) (((t) >= MT_TH ? Q2_SC : 0) + MT_TOK(t))
+#else
+#define MT_APO(t) ((size_t)min((t), T - 1) * K4)
+#define MT_SCO(t) min((t), T - 1)
+#endif
+
 #if VB_TYPE || defined(GRID_OFF) || QT == Q4_K || QT == Q5_K
 // (Q4_K / Q5_K here for the one-token gemv_v only (tall Q5_K by default, ARC_GV_K4), 2026-11-26: not in VB_TYPE, so the experts' MOE_VB
 //  kernels and decode_w8_vb keep their forms for them; see vblock's Q4_K branch. gemv_mt_v builds for them too but
@@ -2330,18 +2343,6 @@ __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const 
 #define MT_ONESC 0
 #endif
 #endif
-// -DQ2F (two-pass mode, built with TB = 2 x the tokens): slots TB / 2 .. TB - 1 are the residuals of tokens 0 ..
-// TB / 2 - 1 (at -DQ2_AQ / -DQ2_SC), each slot computed as before; the store adds a token's residual sum to its value
-// as the second launch did. Otherwise slot t is token min(t, T - 1).
-#ifdef Q2F
-#define MT_TH (TB / 2)
-#define MT_TOK(t) min((t) % MT_TH, T - 1)
-#define MT_APO(t) (((t) >= MT_TH ? Q2_AQ / 4 : 0) + (size_t)MT_TOK(t) * K4)
-#define MT_SCO(t) (((t) >= MT_TH ? Q2_SC : 0) + MT_TOK(t))
-#else
-#define MT_APO(t) ((size_t)min((t), T - 1) * K4)
-#define MT_SCO(t) min((t), T - 1)
-#endif
   __local uint kt[VB_TABLES];
   vb_tables(kt, tabs);
   const int lane = get_sub_group_local_id(), r0 = (get_global_id(0) / 16) * GROWS;
@@ -2458,8 +2459,7 @@ __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const 
     }
 #endif
 }
-#undef MT_APO
-#undef MT_SCO
+
 #endif
 // Matrix x few-tokens product on the padded raw rows (TB tokens share every weight read): used for small
 // batches such as speculative-decoding verification. Same structure as gemv; activations of token t are row t
@@ -2534,8 +2534,13 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
     }
 #pragma unroll
     for (int t = 0; t < TB; ++t) {
+#ifdef Q2F
+      __global const uint* apt = ap + MT_APO(t);
+      const int tc = MT_TOK(t) + (t >= MT_TH ? Q2_AB : 0);
+#else
       const int tc = min(t, T - 1);
       __global const uint* apt = ap + (size_t)tc * K4;
+#endif
       const uint4 al = an;
       const float st = has ? sn : 0.0f;
 #if QT == Q2_K || QT == Q4_K || QT == Q5_K
@@ -2553,8 +2558,8 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
       for (int r = 0; r < GROWS; ++r) lo[r] += dot_4x8packed_ss_int(al.w, w[r][3]);
       const uint4 ah = an;
       if (t + 1 < TB) {
-        an = vload4(0, ap + (size_t)min(t + 1, T - 1) * K4);
-        sn = ascb[min(t + 1, T - 1)];
+        an = vload4(0, ap + MT_APO(t + 1));
+        sn = ascb[MT_SCO(t + 1)];
       }
 #pragma unroll
       for (int r = 0; r < GROWS; ++r) hi[r] = dot_4x8packed_ss_int(ah.x, w[r][4]);
@@ -2574,6 +2579,19 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
       }
     }
   }
+#ifdef Q2F
+#pragma unroll
+  for (int r = 0; r < GROWS; ++r)
+#pragma unroll
+    for (int t = 0; t < MT_TH; ++t) {
+      const float v = sub_group_reduce_add(acc[r][t]), v2 = sub_group_reduce_add(acc[r][t + MT_TH]);
+      const int n = r0 + r;
+      if (lane == 0 && n < N && t < T) {
+        __global float* dst = C + (size_t)t * ldc + c_off + n;
+        *dst = (accumulate ? *dst + v : v) + v2;
+      }
+    }
+#else
 #pragma unroll
   for (int r = 0; r < GROWS; ++r)
 #pragma unroll
@@ -2585,5 +2603,6 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
         *dst = accumulate ? *dst + v : v;
       }
     }
+#endif
 }
 
