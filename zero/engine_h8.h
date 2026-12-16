@@ -76,12 +76,19 @@
     static const bool i8 = getenv("ARC_H8_INT") && atoi(getenv("ARC_H8_INT")) != 0;
     return h8_row() && !i8 && !hp.hc && !hp.gemma && !h8p_;  // (h8p_: from the int8 rows, Inkling's too)
   }
+  // ARC_H8_PRECISE=1 (experiment): H8 in a two-pass model too. matmul runs each GEMM on the values and then on the
+  // residual, so each pass rotates its own plane. Needs ARC_W8_RESIDENT=0 (a resident copy would be rotated in place).
+  // H8 rounds the rotated weights: not bit-exact against the DP4a path.
+  static bool h8_precise() {
+    static const bool on = getenv("ARC_H8_PRECISE") && atoi(getenv("ARC_H8_PRECISE")) != 0;
+    return on;
+  }
   // (q2_init has run: q2mm_ known)
   void h8_init() {
     // (never with the NPU: its shares copy a weight (N.gate = L.gate) over the same buffers, so the in-place conversion
     //  ran twice on the shared rows, and the NPU read its own rows as W8 after they had become H8; kernel audit 2026-11-03)
     // (p140_: the Arc 140T preset; h8_auto_: the default on discrete cards for Qwen dense models; zero/xe2/engine_xe2.h)
-    h8_ = (h8_env() || p140_ || h8_auto_ || h8_dp4a_ || h8p_) && !q2mm_ && !npu_wanted();
+    h8_ = (h8_env() || p140_ || h8_auto_ || h8_dp4a_ || h8p_) && (!q2mm_ || h8_precise()) && !npu_wanted();
     if (h8_ && h8_float()) {
       h8f_off_ = (size_t)max_chunk * aq_max_k();
       h8f_defs_ = " -DH8F=" + std::to_string(h8f_off_);
@@ -268,7 +275,7 @@
   // rotation reads big_ itself and swiglu_quant is left out. Bit-identical; ARC_H8_SWI=0 as before.
   // h8_takes: matmul1's prompt path takes the H8 GEMM for w (its first branch past the GEMVs)
   bool h8_takes(const GpuWeight& w, int Mp) const {
-    return cur_T_ > 8 && !q2mm_ && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp)) &&
+    return cur_T_ > 8 && (!q2mm_ || (h8_precise() && !w.wq)) && h8_ok(w) && (!p140_ || h8_env() || p140_take(w, Mp)) &&
            (!h8p_ || h8p_take(w, Mp)) && (w.wq || h8_igpu_rows_ok(Mp));
   }
   // (2026-11-19) iGPUs with 16-lane XMX (Lunar Lake's Arc 140V, Panther Lake's B390) take the default H8 from chunks
