@@ -35,7 +35,9 @@
     return e > 0 ? e : res ? kP140MinRes : kP140Min;
   }
   bool p140_take(const GpuWeight& w, int Mp) const {
-    return p140_ && (!w.wq || p140_res_) && w.gemm_qtype >= 100 && w.gemm_qtype <= 103 && Mp >= p140_min(p140_res_) && Mp % 32 == 0 && w.N % 32 == 0;
+    // (experiment: ARC_140T_Q8=1 also takes Q8_0 matrices, gemm_qtype 8: decode_w8 + H8 rotation both read that form)
+    static const bool q8 = getenv("ARC_140T_Q8") && atoi(getenv("ARC_140T_Q8")) != 0;
+    return p140_ && (!w.wq || p140_res_) && ((w.gemm_qtype >= 100 && w.gemm_qtype <= 103) || (q8 && w.gemm_qtype == (int)GGML_Q8_0 && w.N >= 256)) && Mp >= p140_min(p140_res_) && Mp % 32 == 0 && w.N % 32 == 0;
   }
   // ---- Inkling 2 on Alchemist (discrete, 8-lane XMX: A770 / A750 / A580), 2026-12-02: ARC_INK_ATTN_PP, ARC_INK_ATTN_DEC,
   // ARC_INK_DOWN_TILE, ARC_INK_CTRL_TILE, ARC_MOE_GU2 and ARC_INK_MOE_GEMM on by default, each as its =1 (#117: two A770s,
