@@ -18,6 +18,7 @@
 #include <list>
 #include <map>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <vector>
@@ -143,6 +144,26 @@ inline Plan choose(const std::vector<uint64_t>& lrec, int NE, uint64_t bytes) {
     if (best.rec.empty() || P.slots > best.slots ||
         (P.slots == best.slots && (P.bytes < best.bytes || (P.bytes == best.bytes && P.rec.size() < best.rec.size()))))
       best = std::move(P);
+  }
+  // Reserve the smallest records as a complete pool. A fully resident
+  // layer needs no GPU-to-host routing read in speculative verification.
+  static const bool full = std::getenv("ARC_FULL_POOL") && std::atoi(std::getenv("ARC_FULL_POOL")) == 1;
+  if (full && best.rec.size() == d.size() && best.bytes <= bytes) {
+    Plan p = best;
+    const size_t g = std::find(p.rec.begin(), p.rec.end(), d.front()) - p.rec.begin();
+    const int cap = NE * p.layers[g];
+    const uint64_t fixed = p.rec[g] * cap;
+    // Temporarily leave just the required one layer in this pool for
+    // size_even. It will distribute the rest over the other pools.
+    if (fixed <= bytes) {
+      const int layers = p.layers[g];
+      p.layers[g] = 1;
+      size_even(p, NE, bytes - fixed + p.rec[g] * NE);
+      p.layers[g] = layers;
+      p.n[g] = cap;
+      tally(p);
+      if (p.bytes <= bytes) return p;
+    }
   }
   return best;
 }
@@ -349,6 +370,16 @@ struct XCache {
       else miss.push_back(e);
     }
     if (!miss.empty()) fill(l, miss.data(), miss.size());
+  }
+  bool layer_in(int l) {
+    static const bool full = getenv("ARC_FULL_POOL") && atoi(getenv("ARC_FULL_POOL")) == 1;
+    if (!full || l < 0 || l >= NL || pool_of[l] < 0 || pf_.joinable() || !fills_.empty() || xhost()) return false;
+    const int p = pool_of[l];
+    if (pools[p].n < nloc() * std::count(pool_of.begin(), pool_of.end(), p)) return false;
+    // A cold or shrunken cache must fall through to ensure(). Refresh
+    // addresses too: a prompt may have assigned dummy slots to unused ids.
+    for (int e = lo_; e < hi_; ++e) if (!cached(l, e)) return false;
+    return true;
   }
   bool all_in() {
     all_in_ok = false;

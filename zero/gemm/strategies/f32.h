@@ -80,7 +80,12 @@ void hc_gemm_f32(cl_mem in, int ld_in, int K, int lo_in, cl_mem w, int wtype, in
   //  instructions for 1 / 2 / 4 columns. So NB 4 is built with 256 registers; the laptop's iGPU is slower at 2 and
   //  4 (spills): opt-in until a B-series card measures it)
   const std::string wdefs = hc_wdefs(wtype);  // (F32 / BF16 / Q8S / Q8_0 rows: hc_weight_defs)
-  cl_kernel k = kernel("ops", wdefs + " -DHCF_ROWS=" + std::to_string(hcf_rows) +
+  static const bool sg = getenv("ARC_HC_SG") && atoi(getenv("ARC_HC_SG")) == 1;
+  const bool use_sg = sg && hp.hc && fn_precise() && hcf_rows == 16 && hcf_nb == 1 &&
+                      ((wtype == GGML_Q8_0 && !lo_in) ||
+                       (wtype == (int)kHcQ4Exact && lo_in && K == 256 && hp.hc_lr == K));
+  cl_kernel k = use_sg ? kernel("hcsg", wdefs + " -cl-intel-256-GRF-per-thread" + q2_defs_, "hc_sg")
+                       : kernel("ops", wdefs + " -DHCF_ROWS=" + std::to_string(hcf_rows) +
                                   (hcf_nb > 1 ? " -DHCF_NB=" + std::to_string(hcf_nb) : std::string()) +
                                   (hcf_nb == 4 ? " -cl-intel-256-GRF-per-thread" : ""),
                        "hc_gemm_f32");
@@ -89,6 +94,6 @@ void hc_gemm_f32(cl_mem in, int ld_in, int K, int lo_in, cl_mem w, int wtype, in
   const size_t nwi = (size_t)(N + hcf_nb - 1) / hcf_nb;  // (work-items: hcf_nb columns each)
   size_t gws[2] = {(size_t)256 * ((nwi + 255) / 256), (size_t)(Mp + hcf_rows - 1) / hcf_rows}, lws[2] = {256, 1};
   // (--prof: the weight rows read once, the input rows and the f32 outputs; 2 x Mp x N x K floating-point operations)
-  launch_flops((uint64_t)N * K * (wtype == (int)kHcQ8S ? 320 : gguf_sb_bytes(wtype)) / 256 + (uint64_t)Mp * K * 4 + (uint64_t)Mp * N * 4, 2ull * Mp * N * K);
+  launch_flops((uint64_t)N * K * (wtype == (int)kHcQ8S ? 320 : wtype == (int)kHcQ4Exact ? 192 : gguf_sb_bytes(wtype)) / 256 + (uint64_t)Mp * K * 4 + (uint64_t)Mp * N * 4, 2ull * Mp * N * K);
   run("hc_gemm_f32", k, 2, gws, lws);
 }

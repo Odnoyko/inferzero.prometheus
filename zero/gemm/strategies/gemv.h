@@ -521,7 +521,9 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
     else gr = w.type == GGML_IQ3_S ? 2 : m.vk ? (w.N >= 8192 ? 4 : 2) : std::min(gr, 2);
   }
   // (two-pass mode, 2-4 tokens: gemv_mt_v with the residuals as TB further slots, -DQ2F, both passes in one launch)
-  m.fused = q2_fuse_ && m.vk && acc <= 1;
+  static const bool mt = getenv("ARC_PRECISE_MT") && atoi(getenv("ARC_PRECISE_MT")) == 1;
+  const bool raw_mt = mt && hp.hc && (w.type == GGML_Q4_K || w.type == GGML_Q5_K || w.type == GGML_Q8_0);
+  m.fused = q2_fuse_ && (m.vk || raw_mt) && acc <= 1;
   m.rows = gemv_mt_rows_by_threads(w, cur_T_, gr, m.fused);
   m.tb = m.fused ? 2 * cur_T_ : cur_T_;
   // (the fused form at rows x slots >= 32 spills with the B-series' 128, ocloc 26.24 bmg-g31: 4 rows and 4 tokens 14-50

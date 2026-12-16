@@ -245,7 +245,7 @@
       }
       xall_prev_il_ = L.il;
       ink_seq_xall_ = ink_seq_;
-      skip_x = xc_->all_in_ok;
+      skip_x = xc_->all_in_ok || (hp.hc && xc_->layer_in(L.il));
       if (skip_x) xc_->skip_layer(L.il, T * NU);  // (each row's experts: which rows share one is not read)
       if (skip_x && T == 1 && xc_->xhost()) xhost_record(L.il, NU);
     }

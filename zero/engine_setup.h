@@ -519,7 +519,7 @@
     }
     return gdn_conv_src_;
   }
-  std::string gdn_conv_src_;
+  std::string gdn_conv_src_, hc_sg_src_;
   cl_kernel kernel(const std::string& which, const std::string& defs, const char* name) {
     const std::string key = which + defs + "|" + name;
     auto it = kcache_.find(key);
@@ -610,7 +610,12 @@
       if (ax.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/attn_x.cl");
       attnx_src_ = tile_src() + ax + "\n" + ops_.for_kernel("attn_q8");
     }
-    const std::string& src = which == "gemm" ? gemm_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
+    if (which == "hcsg" && hc_sg_src_.empty()) {
+      const std::string extra = read_file(opt.kernel_dir + "/hc_sg.cl");
+      if (extra.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/hc_sg.cl");
+      hc_sg_src_ = ops_.for_kernel("hc_gemm_f32") + "\n" + extra;
+    }
+    const std::string& src = which == "hcsg" ? hc_sg_src_ : which == "gemm" ? gemm_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
