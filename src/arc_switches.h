@@ -200,6 +200,7 @@ inline constexpr std::string_view kArcSwitches[] = {
     "ARC_H8_OUT",
     "ARC_H8_PRECISE",
     "ARC_H8_Q2",
+    "ARC_Q8_XMX",
     "ARC_H8_REUSE",
     "ARC_H8_SB",
     "ARC_H8_SWI",

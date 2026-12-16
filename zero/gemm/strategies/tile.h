@@ -92,6 +92,22 @@ void mm_tile(const char* name, const GpuWeight& w, const gemm::TileParams& t, in
   const GemmRouteScope rs(*this, gemm::Route::Tile);  // (its W8 form's decode too; X16 below in a scope of its own)
   cl_mem wq, wh;
   w8_form(name, w, wq, wh);
+  // ARC_Q8_XMX=1: Q8_0 prompt GEMMs on 8-lane XMX (kernels/gemm_q8x.cl), gemm.cl's results bit for bit
+  static const bool q8x = getenv("ARC_Q8_XMX") && atoi(getenv("ARC_Q8_XMX")) != 0;
+  if (q8x && cl_.sg8 && cl_.xmx && w.gemm_qtype == (int)GGML_Q8_0 && Mp % 16 == 0 && w.N % 32 == 0 && w.K % 256 == 0) {
+    cl_kernel qk = kernel("q8x", std::string("-cl-intel-256-GRF-per-thread") + (act32 ? " -DACT32" : ""), "gemm_q8x");
+    int M = Mp, N = w.N, K = w.K;
+    const int nsb = K / 256, splits = t.splits;
+    size_t gws[2] = {8 * (size_t)(N / 32), (size_t)(Mp / 16)}, lws[2] = {8, 1};
+    for (int sp = 0; sp < splits; ++sp) {
+      int s0 = nsb * sp / splits, s1 = nsb * (sp + 1) / splits, ac = sp == 0 ? a : 1;
+      set_args(qk, 0, wq, wh, aq_, asc_, C, M, N, K, ldc, c_off, ac, s0, s1);
+      launch_bytes(gemm_bytes((uint64_t)(s1 - s0) * 256, N, Mp, w8_hdr_bytes(w.gemm_qtype), ac),
+                   2ull * Mp * N * (uint64_t)(s1 - s0) * 256, true);
+      run(name, qk, 2, gws, lws);
+    }
+    return;
+  }
   if (x16_) {  // (zero/xe2/engine_xe2.h)
     const GemmRouteScope rx(*this, gemm::Route::X16);
     if (x16_matmul(name, w, wq, wh, Mp, C, ldc, c_off, a, act32)) return;
