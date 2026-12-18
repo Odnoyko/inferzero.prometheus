@@ -62,7 +62,7 @@ jobs:
           set -e
           [[ "$REL" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]] || { echo "release: yyyy.MM.dd.NN (got $REL)" >&2; exit 2; }
           bash scripts/make-package-linux.sh --release "$REL"
-          pkg=$(ls -d dist/inferzero-*-linux-x64 | head -1)
+          pkg=$(ls -d dist/prometheus-*-linux-x64 | head -1)
           # (into a file, then head: under pipefail a head that closes early can end the step with 141)
           "$pkg/bin/serverz" --help > /tmp/serverz_help.txt; head -3 /tmp/serverz_help.txt
           "$pkg/bin/runz" --help > /tmp/runz_help.txt 2>&1 || true; head -3 /tmp/runz_help.txt

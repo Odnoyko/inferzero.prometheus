@@ -534,7 +534,7 @@
     // (once an engine, not for a dry plan: a server that loads again with another context says its chunk again; the
     //  Researcher's review of the merge, 2026-12-02, a process-wide flag said only the first engine's)
     if (!opt.dry && !ink_chunk_said_ && (ink_chunk_said_ = true))
-      zlog::eprintf("inferzero: Inkling 2 on an integrated GPU: chunk %d, the prompt's experts through decode + GEMM from "
+      zlog::eprintf("prometheus: Inkling 2 on an integrated GPU: chunk %d, the prompt's experts through decode + GEMM from "
                     "1,024 rows (%s; ARC_INK_CHUNK_AUTO=0: 512 per tile)\n",
                     c, c < 4096 ? "the context's length" : "~0.5 MB a chunk token more than at 512");
     return c;
@@ -1026,7 +1026,7 @@
     int rt = 0, re = 0;
     if (!e || sscanf(e, "%dx%d", &rt, &re) != 2) return ink_ctrl_tile_;
     if (rt < 1 || rt > 16 || re < 1 || re > 4 || 16 * rt + 32 * re > 252)
-      LOG_WRN("inferzero: ARC_INK_CTRL_TILE=%s: rows 1-16, outputs 1-4 and 16 rows + 32 outputs <= 252 (local "
+      LOG_WRN("prometheus: ARC_INK_CTRL_TILE=%s: rows 1-16, outputs 1-4 and 16 rows + 32 outputs <= 252 (local "
               "memory); %dx%d taken\n", e, ink_ctrl_tile_.first, ink_ctrl_tile_.second);
     else
       ink_ctrl_tile_ = {rt, re};
@@ -1140,7 +1140,7 @@
   bool ink_attn_dec_on(int T) const {
     const bool on = ink_attn_dec_want() && ink_apart_;
     if (on && !ink_attn_dec_said_ && (ink_attn_dec_said_ = true) && first_for_device("ink_attn_dec"))
-      zlog::eprintf("inferzero: Inkling 2: the decode attention for rows of up to 8: the keys split over many work-groups, "
+      zlog::eprintf("prometheus: Inkling 2: the decode attention for rows of up to 8: the keys split over many work-groups, "
                     "a sub-group a query head, 128 registers (%s)\n",
                     ink_attn_dec_env() == 1 ? "ARC_INK_ATTN_DEC=1" : "every GPU; ARC_INK_ATTN_DEC=0 off");
     return on && T <= 8;
@@ -1436,7 +1436,7 @@
         const int pp_tt = std::clamp((pp_tt_env + pp_nr - 1) / pp_nr, 1, std::max(1, 16 / pp_sgr)) * pp_nr;
         if (attn_pp && T > 8 && D == 128 && nrel <= 32 && pp_sgr * pp_tt <= 16 * pp_nr) {
           if (!ink_attn_pp_said_ && (ink_attn_pp_said_ = true))
-            zlog::eprintf("inferzero: Inkling 2: the prompt attention one sub-group for %s and %s, %d rows a "
+            zlog::eprintf("prometheus: Inkling 2: the prompt attention one sub-group for %s and %s, %d rows a "
                           "work-group%s (%s)\n", pp_nr == 1 ? "a row" : (std::to_string(pp_nr) + " rows").c_str(),
                           pp_nh == 1 ? "a head" : (std::to_string(pp_nh) + " heads").c_str(), pp_tt,
                           ink_x_planned() ? ", where not on XMX"

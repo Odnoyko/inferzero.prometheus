@@ -79,7 +79,7 @@
 # longest of 262144 / 131072 / 65536 that runs. Prompts over 4K run once (ARC_BENCH_RUNS=1). -XwArgs "...": more
 # xw_peak --all options for X (bin\xw_peak --help: --family slm, --tm 32, --limit 40 for a quick look, --top 20).
 # An interrupted sweep goes on where it stopped when run again with the same model, device and build: each finished
-# run is saved in %USERPROFILE%\.inferzero\gpu-sweep (removed when the sweep ends). -Fresh: start again.
+# run is saved in %USERPROFILE%\.prometheus\gpu-sweep (removed when the sweep ends). -Fresh: start again.
 # -WaitS S: a GPU wait (ARC_GPU_WAIT_S) longer than S seconds, plus the run's prompt at 20 tok/s, ends that runz run
 # as a hang, with the marker naming its last kernel (default 600; 0: no limit; an ARC_GPU_WAIT_S set before is kept).
 # Without it a hung kernel waited 34 minutes until the GPU was lost (#125, an A770 at ARC_GRF=all=128, 2026-12-10).
@@ -107,7 +107,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $runz = Join-Path $root "bin\runz.exe"
-if (-not (Test-Path $runz)) { throw "bin\runz.exe not found (run from the inferzero folder)" }
+if (-not (Test-Path $runz)) { throw "bin\runz.exe not found (run from the prometheus folder)" }
 # (every runz run with a wait limit, -WaitS above, unless ARC_GPU_WAIT_S was set before: Wait-Limit, in Invoke-Runz)
 $userWait = [bool]$env:ARC_GPU_WAIT_S
 # the wait limit of a runz run with arguments $a: -WaitS plus its prompt at 20 tok/s (at least 4,096 tokens). A prompt
@@ -135,7 +135,7 @@ if ($MoeModel) { $MoeModel = (Resolve-Path -LiteralPath $MoeModel).ProviderPath 
 if ($DFlash) { $DFlash = (Resolve-Path -LiteralPath $DFlash).ProviderPath }
 $GrfModels = @($GrfModels | ForEach-Object { (Resolve-Path -LiteralPath $_).ProviderPath })
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("inferzero-gpu-sweep-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-gpu-sweep-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory $tmp -Force | Out-Null
 $prompt = Join-Path $tmp "prompt.txt"
 $readme = Get-Content -Encoding UTF8 (Join-Path $root "README.md") -Raw -ErrorAction SilentlyContinue
@@ -189,7 +189,7 @@ foreach ($c in $attnCtx) { if (-not ($c -match '^\d+$' -and [int]$c -ge 512)) { 
 # settings, its arguments and how many times that run came before, in a folder per model, device and build
 $stamp = (Get-Item $runz).LastWriteTimeUtc.Ticks
 $m0 = if ($Model) { $Model } elseif ($MoeModel) { $MoeModel } else { $GrfModels[0] }
-$state = Join-Path $env:USERPROFILE (".inferzero\gpu-sweep\" + (("{0}{1}-d{2}-{3}" -f (Split-Path $m0 -Leaf), $(if ($Grf) { "-grf" } elseif ($AttnKit) { "-kit" } else { "" }), $Device, $stamp) -replace '[^A-Za-z0-9._-]', '_'))
+$state = Join-Path $env:USERPROFILE (".prometheus\gpu-sweep\" + (("{0}{1}-d{2}-{3}" -f (Split-Path $m0 -Leaf), $(if ($Grf) { "-grf" } elseif ($AttnKit) { "-kit" } else { "" }), $Device, $stamp) -replace '[^A-Za-z0-9._-]', '_'))
 if ($Fresh) { Remove-Item $state -Recurse -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory $state -Force | Out-Null
 $nSaved = @(Get-ChildItem $state -File -ErrorAction SilentlyContinue).Count
@@ -542,7 +542,7 @@ function Kit-Run([string]$m, [string]$sset, [int]$c) {
   $rows = Prof-Rows $o; $at = 0.0; $tot = 0.0
   foreach ($k in $rows.Keys) { $tot += $rows[$k]; if ($k -in "attention", "attn_combine") { $at += $rows[$k] } }
   $n = $o | Where-Object { $_ -match 'ARC_ATTN_PLAN=[^:]*: ' } | Select-Object -First 1
-  @{ pp = $pp; attn = $at; total = $tot; nofit = [bool]($o | Where-Object { $_ -match 'inferzero: does not fit' }); fail = (Err-Of $o)
+  @{ pp = $pp; attn = $at; total = $tot; nofit = [bool]($o | Where-Object { $_ -match 'prometheus: does not fit' }); fail = (Err-Of $o)
      note = $(if ($n) { ($n -replace '^.*?ARC_ATTN_PLAN=[^:]*: ', '').Trim() } else { "" }) }
 }
 # the 4K logits (the prompt's last position and 8 tokens, --dump-logits), SHA-256; with the plan's note
@@ -556,7 +556,7 @@ function Kit-Hash([string]$m, [string]$sset) {
   # (a MoE key asked for that no layer took: zero/gemm/strategies/expert.h moe_plan_skip's line)
   $sk = @($o | Where-Object { $_ -match 'MoE plan: .*\(not on ' } | ForEach-Object { ($_ -replace '^.*MoE plan: ', '').Trim() })
   if ($sk.Count) { $note = (@($note) + $sk | Where-Object { $_ }) -join '; ' }
-  $h = if ($o | Where-Object { $_ -match 'inferzero: does not fit' }) { "nofit" } elseif (Test-Path $f) { (Get-FileHash -Algorithm SHA256 $f).Hash.Substring(0, 16) } else { "failed" }
+  $h = if ($o | Where-Object { $_ -match 'prometheus: does not fit' }) { "nofit" } elseif (Test-Path $f) { (Get-FileHash -Algorithm SHA256 $f).Hash.Substring(0, 16) } else { "failed" }
   if ($h -ne "failed") { [IO.File]::WriteAllText($hf, "$h|$note") }
   @{ h = $h; note = $note }
 }
@@ -647,7 +647,7 @@ function Kit-Gdn($e, [string]$sw = "ARC_GDN_CONV_EPI") {
   $sd = (($base, "ARC_BENCH_RUNS=1") | Where-Object { $_ }) -join " "; $se = "$sd $sw=1"
   $h = Kit-Hash $m $se; $h0 = $e.h0
   $lg = if ($h.h -eq $h0.h) { "same" } elseif ($h.h -in "failed", "nofit") { $h.h } else { "differs (it should be bit-identical: a bug to report)" }
-  $a = { param($s) $o = Invoke-Runz $m $s @("--bench-pp", "4096", "--n", "128", "--must-fit"); if ($o | Where-Object { $_ -match 'inferzero: does not fit' }) { -1 } else { TG $o } }
+  $a = { param($s) $o = Invoke-Runz $m $s @("--bench-pp", "4096", "--n", "128", "--must-fit"); if ($o | Where-Object { $_ -match 'prometheus: does not fit' }) { -1 } else { TG $o } }
   $a1 = & $a $sd
   if ($a1 -lt 0) { Write-Output "skipped: a 4,096-token context does not fit this GPU (runz --must-fit)"; return }
   $b1 = & $a $se; $b2 = & $a $se; $a2 = & $a $sd
@@ -680,7 +680,7 @@ function Dec-Run([string]$m, [string]$sset, [int]$c) {
   foreach ($k in $rows.Keys) { $tot += $rows[$k]; if ($k -in "attention", "attn_combine", "attn_gate_quant") { $at += $rows[$k] } }
   $pt = ""; foreach ($l in $o) { if (-not $pt -and $l -match '\| T 1 -> attn_fa[^|]*\| ([^|]*)\|') { $pt = $Matches[1].Trim() } }
   $n = $o | Where-Object { $_ -match 'ARC_ATTN_PLAN=[^:]*: ' } | Select-Object -First 1
-  @{ tg = (TG $o); attn = $at; total = $tot; plan = $pt; nofit = [bool]($o | Where-Object { $_ -match 'inferzero: does not fit' }); fail = (Err-Of $o)
+  @{ tg = (TG $o); attn = $at; total = $tot; plan = $pt; nofit = [bool]($o | Where-Object { $_ -match 'prometheus: does not fit' }); fail = (Err-Of $o)
      note = $(if ($n) { ($n -replace '^.*?ARC_ATTN_PLAN=[^:]*: ', '').Trim() } else { "" }) }
 }
 function Dec-Abba([string]$m, [string]$sdef, [string]$s, [int]$c) {
@@ -767,7 +767,7 @@ function Mdec-Run([string]$m, [string]$sset, [int]$c) {
   $ln = 0.0; foreach ($l in $o) { if ($l -match 'launches: ([\d.]+) per token') { $ln = [double]::Parse($Matches[1], $inv) } }
   $pt = ($o | Where-Object { $_ -match 'MoE plan: ' } | ForEach-Object { ($_ -replace '^.*MoE plan: ', '').Trim() }) -join '; '
   $n = $o | Where-Object { $_ -match 'ARC_MOE_PLAN=[^:]*: ' } | Select-Object -First 1
-  @{ tg = (TG $o); moe = $ms; launches = $ln; plan = $pt; nofit = [bool]($o | Where-Object { $_ -match 'inferzero: does not fit' }); fail = (Err-Of $o)
+  @{ tg = (TG $o); moe = $ms; launches = $ln; plan = $pt; nofit = [bool]($o | Where-Object { $_ -match 'prometheus: does not fit' }); fail = (Err-Of $o)
      note = $(if ($n) { ($n -replace '^.*?ARC_MOE_PLAN=[^:]*: ', '').Trim() } else { "" }); keys = (Mdec-Keys $o) }
 }
 function Mdec-Abba([string]$m, [string]$sdef, [string]$s, [int]$c) {
@@ -1087,7 +1087,7 @@ function Grf-Run([string]$m, [string]$sset, [string]$ph) {
     }
   }
   $rate = if ($ph -eq "gen") { TG $o } else { Best-PP $o }
-  @{ rate = $rate; rows = (Prof-Rows $o); names = $names; spills = $spills; nofit = [bool]($o | Where-Object { $_ -match 'inferzero: does not fit' }); fail = (Err-Of $o) }
+  @{ rate = $rate; rows = (Prof-Rows $o); names = $names; spills = $spills; nofit = [bool]($o | Where-Object { $_ -match 'prometheus: does not fit' }); fail = (Err-Of $o) }
 }
 function Grf-Set([string]$base, [string]$g) { (($base, $(if ($g) { "ARC_GRF=$g" } else { "" })) | Where-Object { $_ }) -join " " }
 function Grf-Mean($runs, [string]$k) { $a = @($runs | ForEach-Object { [double]$_.rows[$k] }); if ($a.Count) { ($a | Measure-Object -Average).Average } else { 0 } }
@@ -1213,21 +1213,21 @@ function Grf-Sweep([string]$kind) {
   }
 }
 
-Write-Output ("inferzero gpu_sweep: {0}; device {1}; phases {2}{3}; {4}" -f ((@($Model, $MoeModel) + $GrfModels | Where-Object { $_ } | ForEach-Object { Split-Path $_ -Leaf }) -join ", "),
+Write-Output ("prometheus gpu_sweep: {0}; device {1}; phases {2}{3}; {4}" -f ((@($Model, $MoeModel) + $GrfModels | Where-Object { $_ } | ForEach-Object { Split-Path $_ -Leaf }) -join ", "),
   $(if ($Device) { $Device } else { "default" }), $(if ($Grf) { "GRF (the register-file sweep)" } elseif ($AttnKit) { "A (the attention kit)" } else { $Phases }), $(if ($Quick) { ", quick" } else { "" }), [DateTime]::UtcNow.ToString("yyyy-MM-dd HH:mm 'UTC'"))
 try { git -C $root log -1 --format='commit %h %ad' --date=short 2>$null } catch {}
-# (2026-11-21: another inferzero run on the GPU at the same time made a whole phase's numbers wrong, the 4B's MTP 2-2.5x
+# (2026-11-21: another prometheus run on the GPU at the same time made a whole phase's numbers wrong, the 4B's MTP 2-2.5x
 #  "slower" among them: wait for it, up to 30 minutes, then go on with a warning)
 for ($w = 0; $w -lt 180; $w++) {
   $busy = @(Get-Process runz, serverz, xw_peak -ErrorAction SilentlyContinue)
   if (-not $busy.Count) { break }
-  if ($w -eq 0) { Write-Host ("Another inferzero program is running ({0}): waiting for it to finish, so the numbers are this sweep's alone" -f (($busy | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ", ")) -ForegroundColor Yellow }
+  if ($w -eq 0) { Write-Host ("Another prometheus program is running ({0}): waiting for it to finish, so the numbers are this sweep's alone" -f (($busy | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ", ")) -ForegroundColor Yellow }
   Start-Sleep -Seconds 10
 }
 if (@(Get-Process runz, serverz, xw_peak -ErrorAction SilentlyContinue).Count) { Write-Host "Still running after 30 minutes: going on, but the numbers may be low" -ForegroundColor Yellow }
 Start-Phase "warm-up" 1
 $o = Invoke-Runz $m0 "" @("--bench-pp", "1024", "--n", "1")
-$o | Where-Object { $_ -match '^inferzero: (GPU|XMX|H8|the H8|prompt attention|kernels compiled)|^loaded:' } | Select-Object -First 8
+$o | Where-Object { $_ -match '^prometheus: (GPU|XMX|H8|the H8|prompt attention|kernels compiled)|^loaded:' } | Select-Object -First 8
 if ($Grf) {
   # (the register-file sweep alone; the other phases not run)
   Grf-Sweep (Kind-Of $o)

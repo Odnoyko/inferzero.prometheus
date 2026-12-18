@@ -526,7 +526,7 @@ int main(int argc, char** argv) {
     auto is_global = [](int il) { return std::find(GLOBAL.begin(), GLOBAL.end(), il) != GLOBAL.end(); };
 
     w.str("general.architecture", ARCH);
-    w.str("general.name", "Inkling 2 tiny (random weights, inferzero test)");
+    w.str("general.name", "Inkling 2 tiny (random weights, prometheus test)");
     w.u32("general.alignment", 32);
     w.u32(p + "block_count", NL);
     w.u32(p + "context_length", 4096);
@@ -676,7 +676,7 @@ int main(int argc, char** argv) {
       Model d;
       const std::string q = "dflash.";
       d.str("general.architecture", "dflash");
-      d.str("general.name", "Inkling 2 tiny DSpark drafter (random weights, inferzero test)");
+      d.str("general.name", "Inkling 2 tiny DSpark drafter (random weights, prometheus test)");
       d.u32("general.alignment", 32);
       d.u32(q + "block_count", DL);
       d.u32(q + "context_length", 4096);

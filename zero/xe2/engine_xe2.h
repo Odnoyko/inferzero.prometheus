@@ -195,7 +195,7 @@
                      : w8_resident                          ? "not with resident weights (ARC_W8_RESIDENT=1)"
                                                             : nullptr;
     if (no && h8p_set() > 0 && !opt.dry && first_for_device("h8p_no"))
-      LOG_INF("inferzero: ARC_H8_DENSE not used: %s\n", no);
+      LOG_INF("prometheus: ARC_H8_DENSE not used: %s\n", no);
     return !no;
   }
   // (the attention's and the DeltaNet's projections, roles 0-6; from 1,024 columns and rows of 2,048 values, so the
@@ -255,7 +255,7 @@
       if (g21_) {
         static std::once_flag said;
         std::call_once(said, [] {
-          zlog::eprintf("inferzero: the B60's die (BMG-G21, device 0x%04X): its own prompt tile\n",
+          zlog::eprintf("prometheus: the B60's die (BMG-G21, device 0x%04X): its own prompt tile\n",
                         zrt::pci_device_id());
         });
       }
@@ -294,10 +294,10 @@
         const std::string drv = cl_.device_id.substr(cl_.device_id.rfind('|') + 1);
         std::call_once(said, [&] {
           if (!v)
-            zlog::eprintf("inferzero: compute runtime version not read (driver string \"%s\"): the B60's die's 64 x 32 "
+            zlog::eprintf("prometheus: compute runtime version not read (driver string \"%s\"): the B60's die's 64 x 32 "
                           "prompt tile without the lean loop\n", drv.c_str());
           else
-            zlog::eprintf("inferzero: compute runtime %d.%02d (%s): the B60's die's 64 x 32 prompt tile %s\n", v / 100,
+            zlog::eprintf("prometheus: compute runtime %d.%02d (%s): the B60's die's 64 x 32 prompt tile %s\n", v / 100,
                           v % 100, drv.c_str(),
                           v >= 2640 ? "with the lean loop (from 26.40, issues #19 / #57)" : "without the lean loop");
         });
@@ -443,7 +443,7 @@
       const bool ok = attnx_check();
       it = known.emplace(key, ok).first;
       if (ok)
-        zlog::eprintf("inferzero: prompt attention on XMX%s (bit-identical to attn_q8, checked)\n",
+        zlog::eprintf("prometheus: prompt attention on XMX%s (bit-identical to attn_q8, checked)\n",
                 attn_xemu() ? " (DPAS emulated: tests)" : "");
     }
     if (it->second) k_attn_q8_ = kernel("attnx", attnx_defs(), "attn_q8");
@@ -490,7 +490,7 @@
       size_t diff = 0;
       for (size_t i = 0; i < out.size(); ++i) diff += memcmp(&res[0][i], &res[1][i], 4) != 0;
       if (diff) {
-        zlog::eprintf("inferzero: prompt attention on XMX differs from attn_q8 in %zu of %zu values: attn_q8 "
+        zlog::eprintf("prometheus: prompt attention on XMX differs from attn_q8 in %zu of %zu values: attn_q8 "
                         "(please report)\n", diff, out.size());
         ok = false;
       }
@@ -498,7 +498,7 @@
       for (cl_mem& m : bufs) free_buf(m);
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: prompt attention on XMX does not build here (%s): attn_q8\n", e.what());
+      zlog::eprintf("prometheus: prompt attention on XMX does not build here (%s): attn_q8\n", e.what());
       built = false;
     }
     for (cl_mem& m : bufs) free_buf(m);
@@ -584,7 +584,7 @@
       const double d = nocheck ? 0.0 : attnfx_check();
       it = known.emplace(key, d).first;
       if (d >= 0)
-        zlog::eprintf("inferzero: prompt attention as flash attention on XMX (%s, %d x 8 tokens x %d heads a work-group; "
+        zlog::eprintf("prometheus: prompt attention as flash attention on XMX (%s, %d x 8 tokens x %d heads a work-group; "
                       "against attn_q8: max difference %.1e of the output range)\n", attnfx_name(), nt, nh, d);
     }
     if (it->second >= 0) k_attn_fx_ = kernel(attnfx_which(), attnfx_defs(), attnfx_name());
@@ -616,7 +616,7 @@
         const double d = attnfx_check(qr);
         it = known.emplace(cl_.device_id + "|" + defs, d).first;
         if (d >= 0)
-          zlog::eprintf("inferzero: sparse prompt attention as flash attention on XMX%s (attn_fxq, %d x 8 tokens x %d "
+          zlog::eprintf("prometheus: sparse prompt attention as flash attention on XMX%s (attn_fxq, %d x 8 tokens x %d "
                         "heads a work-group; against attn_q8: max difference %.1e of the output range)\n",
                         attn_xemu() ? " (DPAS emulated: tests)" : "", fx_nt_, fx_nh_, d);
       }
@@ -695,7 +695,7 @@
         worst = std::max(worst, mref > 0 ? mdiff / mref : 1e30);
       }
       if (worst > tol) {
-        zlog::eprintf("inferzero: %s differs from attn_q8 by %.2e of the output range (more than %.0e): attn_q8 "
+        zlog::eprintf("prometheus: %s differs from attn_q8 by %.2e of the output range (more than %.0e): attn_q8 "
                       "(please report)\n", name, worst, tol);
         worst = -1;
       }
@@ -703,7 +703,7 @@
       for (cl_mem& m : bufs) free_buf(m);
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: %s does not build here (%s): attn_q8\n", name, e.what());
+      zlog::eprintf("prometheus: %s does not build here (%s): attn_q8\n", name, e.what());
       worst = -1;
     }
     for (cl_mem& m : bufs) free_buf(m);
@@ -736,7 +736,7 @@
       const bool ok = gdnx_check();
       it = known.emplace(key, ok).first;
       if (ok)
-        zlog::eprintf("inferzero: chunked DeltaNet on XMX, %d lanes%s (results checked against gdn_chunk)\n",
+        zlog::eprintf("prometheus: chunked DeltaNet on XMX, %d lanes%s (results checked against gdn_chunk)\n",
                 gdnx_8() ? 8 : 16, gdn_xemu() ? " (DPAS emulated: tests)" : "");
     }
     gdnx_ = it->second;
@@ -756,7 +756,7 @@
       if (!getenv("ARC_GDN_AHEAD")) return -1;
       const int v = atoi(getenv("ARC_GDN_AHEAD"));
       if (v == 0 || (v >= 64 && v % 32 == 0)) return v;
-      if (v != 1) zlog::eprintf("inferzero: ARC_GDN_AHEAD=%d: not a multiple of 32 from 64 up: 2048\n", v);
+      if (v != 1) zlog::eprintf("prometheus: ARC_GDN_AHEAD=%d: not a multiple of 32 from 64 up: 2048\n", v);
       return 2048;
     }();
     return n;
@@ -801,7 +801,7 @@
     if (!(gdn_xemu() || (cl_.xmx && !cl_.sg8))) {
       static std::once_flag said;  // (said where asked for; the default is only not taken)
       if (gdn_ahead_env() > 0)
-        std::call_once(said, [] { zlog::eprintf("inferzero: ARC_GDN_AHEAD needs 16-lane XMX: gdn_recur\n"); });
+        std::call_once(said, [] { zlog::eprintf("prometheus: ARC_GDN_AHEAD needs 16-lane XMX: gdn_recur\n"); });
       return;
     }
     static std::mutex mu;
@@ -812,7 +812,7 @@
     if (it == known.end()) {
       it = known.emplace(key, gdnx_check(true)).first;
       if (it->second)
-        zlog::eprintf("inferzero: DeltaNet with its products made ahead (ARC_GDN_AHEAD), pieces of %d tokens%s: "
+        zlog::eprintf("prometheus: DeltaNet with its products made ahead (ARC_GDN_AHEAD), pieces of %d tokens%s: "
                       "checked against gdn_chunk\n", gdn_ahead(), gdn_xemu() ? ", DPAS emulated" : "");
     }
     gdna_ = it->second;
@@ -895,16 +895,16 @@
       for (cl_mem& m : bufs) free_buf(m);
       throw;  // (a GPU that hangs: not a verdict on the kernel)
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: %s does not build here (%s): %s instead\n", what, e.what(), other);
+      zlog::eprintf("prometheus: %s does not build here (%s): %s instead\n", what, e.what(), other);
       ok = false;
       worst = -1.0;
     }
     for (cl_mem& m : bufs) free_buf(m);
     if (!ok && worst >= 0.0)
-      zlog::eprintf("inferzero: %s differs from gdn_chunk (%.2e of the result): %s instead (please report)\n", what,
+      zlog::eprintf("prometheus: %s differs from gdn_chunk (%.2e of the result): %s instead (please report)\n", what,
                     worst, other);
     else if (ok && gdn_xemu())
-      zlog::eprintf("inferzero: %s: largest difference %.2e of the result\n", what, worst);
+      zlog::eprintf("prometheus: %s: largest difference %.2e of the result\n", what, worst);
     return ok;
   }
 
@@ -921,7 +921,7 @@
     static const int tm = [] {
       const int t = getenv("ARC_X16_TM") ? atoi(getenv("ARC_X16_TM")) : 32;
       if (t == 8 || t == 16 || t == 32) return t;
-      zlog::eprintf("inferzero: ARC_X16_TM=%d not supported (8, 16 or 32): 32\n", t);
+      zlog::eprintf("prometheus: ARC_X16_TM=%d not supported (8, 16 or 32): 32\n", t);
       return 32;
     }();
     return tm;
@@ -939,7 +939,7 @@
     static const int cg = [] {
       const int c = getenv("ARC_X16_CG") ? atoi(getenv("ARC_X16_CG")) : 1;
       if (c == 1 || c == 2 || c == 4) return c;
-      zlog::eprintf("inferzero: ARC_X16_CG=%d not supported (1, 2 or 4): 1\n", c);
+      zlog::eprintf("prometheus: ARC_X16_CG=%d not supported (1, 2 or 4): 1\n", c);
       return 1;
     }();
     return (N / 16) % cg == 0 ? cg : 1;
@@ -971,7 +971,7 @@
       const bool ok = x16_check();
       it = known.emplace(key, ok).first;
       if (ok)
-        zlog::eprintf("inferzero: f16 XMX on for the W8 prompt GEMMs%s (results checked against DP4a)\n",
+        zlog::eprintf("prometheus: f16 XMX on for the W8 prompt GEMMs%s (results checked against DP4a)\n",
                 x16_emu_ ? " (DPAS emulated: tests)" : "");
     }
     x16_ = it->second;
@@ -1132,12 +1132,12 @@
       for (cl_mem& m : bufs) free_buf(m);
       throw;  // (a split model's GPU that hangs: not a verdict on the kernels, which is kept per device)
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: the f16 XMX kernels do not build here (%s): not used\n", e.what());
+      zlog::eprintf("prometheus: the f16 XMX kernels do not build here (%s): not used\n", e.what());
       built = false;
     }
     for (cl_mem& m : bufs) free_buf(m);
     if (!built) return false;
-    if (!bad.empty()) zlog::eprintf("inferzero: f16 XMX results differ from DP4a (%s ): not used (please report)\n", bad.c_str());
-    else if (getenv("ARC_X16_TRY")) zlog::eprintf("inferzero: f16 XMX check: largest error %.2e of the result\n", worst);
+    if (!bad.empty()) zlog::eprintf("prometheus: f16 XMX results differ from DP4a (%s ): not used (please report)\n", bad.c_str());
+    else if (getenv("ARC_X16_TRY")) zlog::eprintf("prometheus: f16 XMX check: largest error %.2e of the result\n", worst);
     return bad.empty();
   }

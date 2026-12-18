@@ -1,17 +1,17 @@
-# inferzero's server on Kubernetes (not tested yet: please report on GitHub how it runs). Needs:
+# prometheus's server on Kubernetes (not tested yet: please report on GitHub how it runs). Needs:
 # - Intel's GPU device plugin on the cluster (github.com/intel/intel-device-plugins-for-kubernetes), which gives the
 #   nodes with an Arc GPU the resource gpu.intel.com/i915 (gpu.intel.com/xe for cards on the xe kernel driver: change
 #   the resource name below to match `kubectl describe node`);
 # - the image from docker/Dockerfile in a registry the cluster can pull from:
-#     docker build -t <registry>/inferzero:latest docker && docker push <registry>/inferzero:latest
+#     docker build -t <registry>/prometheus:latest docker && docker push <registry>/prometheus:latest
 #   then put that name in `image:` below.
-# Apply: kubectl apply -f docker/kubernetes.yaml; reach it: kubectl port-forward svc/inferzero 8090:8090, then
+# Apply: kubectl apply -f docker/kubernetes.yaml; reach it: kubectl port-forward svc/prometheus 8090:8090, then
 # http://127.0.0.1:8090/. The Service is ClusterIP: the server has no password of its own, so expose it further only
 # behind something that has one.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: inferzero-cache
+  name: prometheus-cache
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -23,30 +23,30 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: inferzero
+  name: prometheus
 spec:
   replicas: 1
   strategy:
     type: Recreate               # (one GPU, one cache volume: the old pod goes before the new one starts)
   selector:
-    matchLabels: {app: inferzero}
+    matchLabels: {app: prometheus}
   template:
     metadata:
-      labels: {app: inferzero}
+      labels: {app: prometheus}
     spec:
       terminationGracePeriodSeconds: 60   # (a stop sends SIGTERM, SIGKILL after this. serverz handles SIGTERM while
                                           #  it builds an expert file or a package (zero/expert_store.h, since
                                           #  2026-11-19): a stop during a MoE model's first load removes its .tmp)
       containers:
-        - name: inferzero
-          image: inferzero:latest  # your registry's name for the image (a :latest tag is pulled at every start)
+        - name: prometheus
+          image: prometheus:latest  # your registry's name for the image (a :latest tag is pulled at every start)
           env:
             - {name: MODEL, value: "4b"}       # a catalog key (4b, 9b, 27b, 35b, qwen4, inkling, flash, g12, g31, e4b) or a .gguf path
             - {name: GPUS, value: "1"}         # GPUs to split the model over: ask for as many below
             - {name: SERVER_ARGS, value: ""}   # more serverz options, e.g. "--ctx 32768"
             - {name: OPTIONS, value: ""}       # speed and accuracy options (docs/options.md), e.g. "copy_draft,xcpu=off"
             - {name: HF_HOME, value: /cache/huggingface}
-            - {name: ARC_DATA_DIR, value: /cache/inferzero}   # compiled kernels, expert files, settings
+            - {name: ARC_DATA_DIR, value: /cache/prometheus}   # compiled kernels, expert files, settings
           ports:
             - {containerPort: 8090, name: http}
           resources:
@@ -63,13 +63,13 @@ spec:
             periodSeconds: 10
       volumes:
         - name: cache
-          persistentVolumeClaim: {claimName: inferzero-cache}
+          persistentVolumeClaim: {claimName: prometheus-cache}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: inferzero
+  name: prometheus
 spec:
-  selector: {app: inferzero}
+  selector: {app: prometheus}
   ports:
     - {port: 8090, targetPort: http, name: http}

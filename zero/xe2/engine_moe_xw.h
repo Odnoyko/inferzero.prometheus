@@ -74,7 +74,7 @@
       return kernel("decode", opts, "moe_rg");
     } catch (const std::exception& e) {
       rgx_state_[key] = -1;
-      zlog::eprintf("inferzero: moe_rg on XMX for %s experts%s does not build (%s): DP4a kept (please report)\n",
+      zlog::eprintf("prometheus: moe_rg on XMX for %s experts%s does not build (%s): DP4a kept (please report)\n",
                     ggml_type_name(type), key & 1 ? " (situ)" : "", e.what());
       return nullptr;
     }
@@ -108,7 +108,7 @@
     }
     if (!sc) {
       rgx_state_[key] = -1;
-      zlog::eprintf("inferzero: moe_rg on XMX for %s experts: no room for its check's copy (%.0f MiB): DP4a kept\n",
+      zlog::eprintf("prometheus: moe_rg on XMX for %s experts: no room for its check's copy (%.0f MiB): DP4a kept\n",
                     ggml_type_name(type), cbytes / 1048576.0);
       run(k_dp4a, C);
       return;
@@ -136,7 +136,7 @@
     //  outside the memory plan; freed at once by free_after, audit 2026-11-17)
     static std::once_flag said;
     const char* form = !cl_.sg8 ? "" : moe_dpasw_on() ? ", 8 lanes, the split DPAS: ARC_MOE_DPASW=1" : ", 8 lanes";
-    std::call_once(said, [form] { zlog::eprintf("inferzero: expert GEMMs of prompt chunks on XMX from the raw rows (ARC_MOE_RG_XMX=1%s)\n", form); });
-    zlog::eprintf("inferzero: moe_rg on XMX for %s experts%s: %s\n", ggml_type_name(type), key & 1 ? " (situ)" : "",
+    std::call_once(said, [form] { zlog::eprintf("prometheus: expert GEMMs of prompt chunks on XMX from the raw rows (ARC_MOE_RG_XMX=1%s)\n", form); });
+    zlog::eprintf("prometheus: moe_rg on XMX for %s experts%s: %s\n", ggml_type_name(type), key & 1 ? " (situ)" : "",
                   same ? "the same results as DP4a bit for bit" : "DIFFERS from DP4a: DP4a kept for this type (please report)");
   }

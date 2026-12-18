@@ -1,6 +1,6 @@
-// The data folder: %USERPROFILE%\.inferzero (kernel cache, model packages and expert files, context / session /
+// The data folder: %USERPROFILE%\.prometheus (kernel cache, model packages and expert files, context / session /
 // prefix caches, logs, model-dirs.txt, transcripts, recordings), or ARC_DATA_DIR when set: a dot folder, as the other
-// tools' folders in the user's profile (.cache, .pi, .vscode). Until 2026-11-10 (the project's rename to inferzero) it
+// tools' folders in the user's profile (.cache, .pi, .vscode). Until 2026-11-10 (the project's rename to prometheus) it
 // was %USERPROFILE%\.arcinferzero, until 2026-10-29 %USERPROFILE%\arcinferzero,
 // until 2026-10-25 %LOCALAPPDATA%\arcinferzero (and until 2026-10-24 %LOCALAPPDATA%\arcinfer): when only an old one
 // exists it is moved once (the same drive: a rename, instant, the packages are not copied) and the paths written in its
@@ -39,10 +39,10 @@ inline std::filesystem::path app_dir() {
     const char* la = getenv("LOCALAPPDATA");
     const char* home_var = "HOME";
 #endif
-    if (plat::home_fallback()) LOG_WRN("inferzero: %s is not set: the data folder in the account's home\n", home_var);
+    if (plat::home_fallback()) LOG_WRN("prometheus: %s is not set: the data folder in the account's home\n", home_var);
     else if (home.empty())
-      LOG_WRN("inferzero: no home folder found (HOME / USERPROFILE unset): the data folder in the current one, made absolute\n");
-    const fs::path now = home / ".inferzero";
+      LOG_WRN("prometheus: no home folder found (HOME / USERPROFILE unset): the data folder in the current one, made absolute\n");
+    const fs::path now = home / ".prometheus";
     std::error_code ec;
     if (fs::exists(now, ec)) return now;
     // (the older places, newest first, with the text a state file may hold for them)

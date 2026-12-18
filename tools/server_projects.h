@@ -100,7 +100,7 @@ inline std::string refuse(const fs::path& f) {
 #endif
   };
   const fs::path data = fs::weakly_canonical(fs::path(app_dir()), ec);
-  if (under(f, data) || under(data, f)) return "the inferzero data folder (its chats, caches and memory) cannot be a project folder, nor a folder that holds it";
+  if (under(f, data) || under(data, f)) return "the prometheus data folder (its chats, caches and memory) cannot be a project folder, nor a folder that holds it";
   for (const char* v : {"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"})
     if (const char* d = getenv(v); d && *d && under(f, fs::path(d))) return std::string("a system folder (") + d + ")";
   if (under(f, f.root_path() / "Windows")) return "a Windows folder";

@@ -299,7 +299,7 @@ class Encoder {
       const std::string path = w.q8.raw ? std::string("int8 GEMMs, two passes, on the prompt GEMM (") +
                                               e_.gemm_path_name(w.q8.gemm_qtype) + ")"
                                         : e_.f16_path_name(kind_xmx());
-      zlog::eprintf("inferzero: %s: %s\n", d_.who, path.c_str());
+      zlog::eprintf("prometheus: %s: %s\n", d_.who, path.c_str());
     }
     if (w.q8.raw) return gemm_int8(A, lda, w, C, ldc, c_off, acc, M, n);
     gemm::F16In a;

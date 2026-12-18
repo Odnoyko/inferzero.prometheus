@@ -1,5 +1,7 @@
-inferzero
-Copyright the inferzero authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+prometheus
+A fork of inferzero (https://github.com/rizagp/inferzero), Copyright the inferzero authors.
+Licensed under the Apache License, Version 2.0 (see LICENSE). Changes from the upstream project are listed in the
+git history of this repository (the A770 patch set and the rename to prometheus).
 
 This product includes software from other projects:
 

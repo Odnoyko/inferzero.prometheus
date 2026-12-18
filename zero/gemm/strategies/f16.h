@@ -90,7 +90,7 @@ void mm_f16(const char* name, const gemm::F16In& a, const gemm::F16Params& f) {
       throw;
     } catch (const std::exception& e) {  // (a full card: the form that needs no copy, for this and the later products)
       f16x_no_room_ = true;
-      LOG_WRN("inferzero: no room for the XMX products' %.1f MiB (%s): the encoder runs vit_gemm_f16\n",
+      LOG_WRN("prometheus: no room for the XMX products' %.1f MiB (%s): the encoder runs vit_gemm_f16\n",
               need / 1048576.0, e.what());
       return mm_f16(name, a, gemm::F16Params());  // (its own tiles of 16 rows)
     }
@@ -216,10 +216,10 @@ bool enc_x_check(const char* what, const char* kern, const char* base, const std
   for (cl_mem& m : bufs) free_buf(m);
   const bool ok = err.empty() && worst < 5e-3;
   if (ok)
-    LOG_INF("inferzero: the encoders' %s on XMX (%s, %d lanes): within %.1e of a row's size of %s\n", what, kern,
+    LOG_INF("prometheus: the encoders' %s on XMX (%s, %d lanes): within %.1e of a row's size of %s\n", what, kern,
             f16x_lanes(), worst, base);
   else
-    zlog::eprintf("inferzero: the encoders' %s on XMX (%s) %s: %s kept (please report)\n", what, kern,
+    zlog::eprintf("prometheus: the encoders' %s on XMX (%s) %s: %s kept (please report)\n", what, kern,
                   err.empty() ? ("differ by " + std::to_string(worst) + " of a row's size").c_str()
                               : ("do not run (" + err + ")").c_str(), base);
   return ok;

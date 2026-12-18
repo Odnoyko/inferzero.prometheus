@@ -40,8 +40,8 @@ function Num([double]$v, [int]$d) {
 }
 function Get-F($r, [string]$k) { if ($null -eq $r) { return $null }; $p = $r.PSObject.Properties[$k]; if ($p) { $p.Value } else { $null } }
 
-# (rows recorded before the rename, 2026-11-10, name the engine "arcinferzero": read as "inferzero")
-$oldEngine = @{ "arcinferzero" = "inferzero"; "arcinferzero-npu" = "inferzero-npu" }
+# (rows recorded before the rename, 2026-11-10, name the engine "arcinferzero": read as "prometheus")
+$oldEngine = @{ "arcinferzero" = "prometheus"; "arcinferzero-npu" = "prometheus-npu" }
 $best = [ordered]@{}
 foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Results).Path, $utf8)) {
   $line = $line.Trim([char]0xFEFF).Trim()
@@ -61,7 +61,7 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Results).P
   elseif ([string]::CompareOrdinal("$(Get-F $r 'time')", "$(Get-F $old 'time')") -ge 0) { $best[$key] = $r }
 }
 function Get-Run($model, $engine, $test, $prompt = $null) { $best["$model|$engine|$test|$prompt"] }
-$engines = @(@("inferzero", "inferzero"), @("vulkan", "llama.cpp Vulkan"), @("sycl", "llama.cpp SYCL"))
+$engines = @(@("prometheus", "prometheus"), @("vulkan", "llama.cpp Vulkan"), @("sycl", "llama.cpp SYCL"))
 $models = @(@("4b", "Qwen3.5 4B"), @("9b", "Qwen3.5 9B"), @("27b", "Qwen3.8 27B"), @("g12", "Gemma 4 12B"), @("35b", "Qwen3.6 35B-A3B (GSQ 2-bit)"))
 $prompts = @(@("code-11k", "code 11K"), @("code-34k", "code 34K"))
 $notRun = "not run"
@@ -70,7 +70,7 @@ function Cell($r, [string]$field, [int]$d) { $v = Get-F $r $field; if ($null -eq
 $out = New-Object System.Collections.Generic.List[string]
 # (the latest date: as Python's max() of the strings, compared ordinally)
 $mx = ""; foreach ($v in $best.Values) { $t = "$(Get-F $v 'time')"; $t = $t.Substring(0, [Math]::Min(10, $t.Length)); if ([string]::CompareOrdinal($t, $mx) -gt 0) { $mx = $t } }; $date = $mx
-$out.Add("Measured $date with the OpenCL engine; best of the repeated runs per engine. llama.cpp cannot load the GSQ 2-bit Qwen3.6 35B-A3B, so its row has inferzero only.")
+$out.Add("Measured $date with the OpenCL engine; best of the repeated runs per engine. llama.cpp cannot load the GSQ 2-bit Qwen3.6 35B-A3B, so its row has prometheus only.")
 $out.Add("")
 $out.Add("Time to first token (seconds) on the code prompts, and generation speed right after the prompt (tok/s):")
 $out.Add("")
@@ -104,7 +104,7 @@ $out.Add("| Model | " + (($engines | ForEach-Object { $_[1] }) -join " | ") + " 
 $out.Add("|---|" + ("---:|" * $engines.Count))
 foreach ($mm in $models) { $out.Add("| $($mm[1]) | " + (($engines | ForEach-Object { Cell (Get-Run $mm[0] $_[0] "ppl") "ppl" 4 }) -join " | ") + " |") }
 # speculative decoding runs of the benchmark script, when there are any
-$spec = @(foreach ($mm in ($models + , @("e4b", "Gemma 4 E4B"))) { $r = Get-Run $mm[0] "inferzero" "mtp" "code-11k"; if ($r) { , @($mm[0], $mm[1], $r) } })
+$spec = @(foreach ($mm in ($models + , @("e4b", "Gemma 4 E4B"))) { $r = Get-Run $mm[0] "prometheus" "mtp" "code-11k"; if ($r) { , @($mm[0], $mm[1], $r) } })
 if ($spec.Count) {
   $out.Add(""); $out.Add("Speculative decoding after the 11K code prompt (tok/s):"); $out.Add("")
   $out.Add("| Model | plain | drafting | drafts accepted | tokens per pass |"); $out.Add("|---|---:|---:|---:|---:|")
@@ -131,7 +131,7 @@ if (Test-Path -LiteralPath $sumFile) {
       New-Item -ItemType Directory -Force $pubDir | Out-Null
       $html = [IO.File]::ReadAllText($src, $utf8)
       $label = '<div style="position:fixed;left:8px;bottom:8px;z-index:2147483647;font:12px/1.4 system-ui,sans-serif;' +
-        'background:#111;color:#fff;padding:6px 10px;border-radius:6px;opacity:.85">' + "Output of $($names[$m]) on inferzero (benchmark prompt, fictional shop)</div>"
+        'background:#111;color:#fff;padding:6px 10px;border-radius:6px;opacity:.85">' + "Output of $($names[$m]) on prometheus (benchmark prompt, fictional shop)</div>"
       $rx = New-Object Text.RegularExpressions.Regex('(<body[^>]*>)', 'IgnoreCase')
       $html = if ($rx.IsMatch($html)) { $rx.Replace($html, { param($x) $x.Groups[1].Value + $label }, 1) } else { $label + $html }
       [IO.File]::WriteAllText((Join-Path $pubDir "$m.html"), $html, $utf8)

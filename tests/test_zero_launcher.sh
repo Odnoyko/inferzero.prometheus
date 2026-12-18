@@ -13,13 +13,13 @@ setup() {  # a fresh config folder and the launcher's defaults for --install-ser
   T=$(mktemp -d)
   export XDG_CONFIG_HOME="$T"
   unset HF_HOME HF_HUB_CACHE XDG_CACHE_HOME HF_TOKEN_PATH
-  SERVICE_NAME=inferzero REPLACE_SERVICE=0 HOST=127.0.0.1 INSTALL_SERVICE=1
-  UNIT="$T/systemd/user/inferzero.service"
+  SERVICE_NAME=prometheus REPLACE_SERVICE=0 HOST=127.0.0.1 INSTALL_SERVICE=1
+  UNIT="$T/systemd/user/prometheus.service"
   CMD=(/usr/bin/serverz --model /models/a.gguf)
 }
 teardown() { rm -rf "$T"; }
 install() { OUT=$(install_service 2>&1); return $?; }
-no_temp() { [ -z "$(find "$(dirname "$UNIT")" -name '.inferzero-*' 2>/dev/null)" ]; }
+no_temp() { [ -z "$(find "$(dirname "$UNIT")" -name '.prometheus-*' 2>/dev/null)" ]; }
 
 # 1. a fresh unit is written, no temporary file left
 setup; install; rc=$?
@@ -35,8 +35,8 @@ setup; printf 'keep me' > "$T/private.txt"; mkdir -p "$(dirname "$UNIT")"; ln -s
 install; rc1=$?; REPLACE_SERVICE=1; install; rc2=$?
 [ $rc1 -eq 1 ] && [ $rc2 -eq 0 ] && [ ! -L "$UNIT" ] && [ "$(cat "$T/private.txt")" = "keep me" ]; ok $? "symlink not followed"; teardown
 # 5. a separate name: its own unit and printed commands
-setup; SERVICE_NAME=inferzero-package-test.service; install; rc=$?
-[ $rc -eq 0 ] && [ ! -e "$UNIT" ] && [ -f "$T/systemd/user/inferzero-package-test.service" ] && [[ "$OUT" == *"restart inferzero-package-test"* ]]
+setup; SERVICE_NAME=prometheus-package-test.service; install; rc=$?
+[ $rc -eq 0 ] && [ ! -e "$UNIT" ] && [ -f "$T/systemd/user/prometheus-package-test.service" ] && [[ "$OUT" == *"restart prometheus-package-test"* ]]
 ok $? "separate name"; teardown
 # 6. names that are not plain unit names are refused, nothing created
 setup; r=0

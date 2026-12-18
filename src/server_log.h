@@ -7,8 +7,8 @@
 //   <the logs folder>/server_<...>.zip                  older ones, each in a zip of the same name with its time;
 //                                                      zips over 90 days old or past 200 MB together removed,
 //                                                      oldest first; never more than 30 .log where zipping fails
-// The logs folder: --log-dir D, else ARC_LOG_DIR, else <the data folder>/logs (%USERPROFILE%\.inferzero\logs,
-// ~/.inferzero/logs; ARC_DATA_DIR moves it with the rest). Created if missing; one that cannot be written: a W line
+// The logs folder: --log-dir D, else ARC_LOG_DIR, else <the data folder>/logs (%USERPROFILE%\.prometheus\logs,
+// ~/.prometheus/logs; ARC_DATA_DIR moves it with the rest). Created if missing; one that cannot be written: a W line
 // and the default folder; the default one too: a W line and no file, the server runs on.
 // One owner of the rotation per start: where serverz's stderr already is that server.log (zero-server.ps1's
 // redirect, which rotated before it started serverz), serverz neither rotates nor opens it again.
@@ -304,12 +304,12 @@ inline void open_default(const fs::path& cli_dir) {
   const fs::path asked = !cli_dir.empty() ? cli_dir : env && *env ? fs::path(env) : fs::path();
   if (!asked.empty()) {
     if (usable_dir(asked)) dir = asked;
-    else LOG_WRN("inferzero: the log folder %s cannot be written: the default one\n", plat::path_utf8(asked).c_str());
+    else LOG_WRN("prometheus: the log folder %s cannot be written: the default one\n", plat::path_utf8(asked).c_str());
   }
   if (dir.empty()) {
     dir = default_dir();
     if (!usable_dir(dir)) {
-      LOG_WRN("inferzero: the log folder %s cannot be written: no log file (the log on stderr only)\n",
+      LOG_WRN("prometheus: the log folder %s cannot be written: no log file (the log on stderr only)\n",
               plat::path_utf8(dir).c_str());
       return;
     }
@@ -320,7 +320,7 @@ inline void open_default(const fs::path& cli_dir) {
     const fs::path mine = dir / ("server_pid" + std::to_string(plat::process_id()) + ".log");
     c.dfile = plat::fopen_path(mine, "wb");
     if (c.dfile) snprintf(c.dfile_path, sizeof c.dfile_path, "%s", plat::path_utf8(mine).c_str());
-    LOG_WRN("inferzero: %s: this run's log is %s\n", why,
+    LOG_WRN("prometheus: %s: this run's log is %s\n", why,
             c.dfile ? plat::path_utf8(mine).c_str() : "on stderr only");
   };
   unsigned long holder = 0;
@@ -359,7 +359,7 @@ inline void open_default(const fs::path& cli_dir) {
   prune(dir);
   c.dfile = plat::fopen_path(log, "wb");
   if (!c.dfile) {
-    LOG_WRN("inferzero: cannot open the log file %s: the log on stderr only\n", plat::path_utf8(log).c_str());
+    LOG_WRN("prometheus: cannot open the log file %s: the log on stderr only\n", plat::path_utf8(log).c_str());
     c.dfile_path[0] = 0;
     return;
   }
@@ -367,6 +367,6 @@ inline void open_default(const fs::path& cli_dir) {
   c.dfile_cap = kRollBytes;
   if (const char* e = getenv("ARC_LOG_ROLL_KB")) c.dfile_cap = (size_t)(std::max(0.1, atof(e)) * 1024);  // (tests)
   c.dfile_roll = roll_now;
-  LOG_INF("inferzero: log file %s (earlier runs' next to it)\n", plat::path_utf8(log).c_str());
+  LOG_INF("prometheus: log file %s (earlier runs' next to it)\n", plat::path_utf8(log).c_str());
 }
 }  // namespace slog

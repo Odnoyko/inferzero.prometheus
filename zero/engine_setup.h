@@ -18,7 +18,7 @@
   int qsa_env() const { return opt.qsa >= -1 ? std::min(opt.qsa, 1) : qsa_env_var(); }
   static void qsa_say(const char* s) {
     static std::once_flag said;
-    std::call_once(said, [s] { zlog::eprintf("inferzero: %s\n", s); });
+    std::call_once(said, [s] { zlog::eprintf("prometheus: %s\n", s); });
   }
   void qsa_topk_env() {
     const char* e = getenv("ARC_QSA_TOPK");
@@ -28,7 +28,7 @@
     char* end = nullptr;
     const long v = strtol(e, &end, 10);
     if (end == e || *end || v <= 0 || v > (1L << 24) || (r > 0 && v % r)) {
-      zlog::eprintf("inferzero: ARC_QSA_TOPK=%s ignored (a positive multiple of the block size %d): top %d keys\n", e, r,
+      zlog::eprintf("prometheus: ARC_QSA_TOPK=%s ignored (a positive multiple of the block size %d): top %d keys\n", e, r,
                     hp.qsa_topk);
       return;
     }
@@ -167,7 +167,7 @@
         }
         const bool split = opt.pp_begin > 0 || (opt.pp_end >= 0 && opt.pp_end < nl);
         if (hp.n_qsa && (!opt.attn_int8 || split)) {
-          zlog::eprintf("inferzero: QSA indexer not used %s: the model read as dense\n",
+          zlog::eprintf("prometheus: QSA indexer not used %s: the model read as dense\n",
                         split ? "on a layer split" : "with --attn-f32");
           hp.qsa_ratio.assign(nl, 0);
           hp.n_qsa = 0;
@@ -186,7 +186,7 @@
           if (hp.qsa_dim != 128 || hp.qsa_heads < 1 || hp.qsa_heads > 16)
             throw std::runtime_error("unsupported QSA indexer");
           hp.qsa_own = true;
-          zlog::eprintf("inferzero: QSA on %d full-attention layers (blocks of %d, top %d keys, ARC_QSA=1; unset: full attention)\n",
+          zlog::eprintf("prometheus: QSA on %d full-attention layers (blocks of %d, top %d keys, ARC_QSA=1; unset: full attention)\n",
                         hp.n_qsa, hp.qsa_ratio[hp.full_attn_interval - 1], hp.qsa_topk);
         }
       }
@@ -480,7 +480,7 @@
       if (device_mem() > 0 && res_need > room) {
         w8_resident = false;
         if (!opt.dry)
-          LOG_INF("inferzero: the weights are decoded just in time: the file and its decoded copy need %.2f GiB, the GPU "
+          LOG_INF("prometheus: the weights are decoded just in time: the file and its decoded copy need %.2f GiB, the GPU "
                   "has %.2f GiB less %.1f for the driver (--budget N keeps them resident anyway)\n",
                   res_need / 1073741824.0, device_mem() / 1073741824.0, driver_slack() / 1073741824.0);
       }
@@ -497,12 +497,12 @@
     }
     // (#99: ARC_140T_RES=1 asked, but the resident copy does not fit this GPU (above): the preset just in time alone)
     if (res && !w8_resident && !tp_on() && !zrt::integrated() && !opt.dry)
-      LOG_INF("inferzero: ARC_140T_RES=1: the resident copy does not fit this GPU, the XMX + H8 preset decodes just in "
+      LOG_INF("prometheus: ARC_140T_RES=1: the resident copy does not fit this GPU, the XMX + H8 preset decodes just in "
               "time only\n");
     if (w8_resident && !opt.w8_budget_set && !tp_on() && !zrt::integrated() && p140_off_resident()) {
       w8_resident = false;
       if (!opt.dry)
-        zlog::eprintf("inferzero: the decoded weights are not kept resident: the XMX + H8 preset is faster on this "
+        zlog::eprintf("prometheus: the decoded weights are not kept resident: the XMX + H8 preset is faster on this "
                       "card (--budget %.0f keeps them)\n", opt.w8_budget_gb);
     }
   }
@@ -659,7 +659,7 @@
     static const int tm = [] {
       const int t = getenv("ARC_GEMM_TM") ? atoi(getenv("ARC_GEMM_TM")) : 16;
       if (t == 16 || t == 32) return t;
-      zlog::eprintf("inferzero: ARC_GEMM_TM=%d not supported (16 or 32): 16\n", t);
+      zlog::eprintf("prometheus: ARC_GEMM_TM=%d not supported (16 or 32): 16\n", t);
       return 16;
     }();
     return tm;
@@ -853,7 +853,7 @@
         run("self_check", k, 2, gws, lws);
         CL_CHECK(clEnqueueReadBuffer(cl_.queue, bc, CL_TRUE, 0, got.size() * 4, got.data(), 0, nullptr, nullptr));
       } catch (const std::exception& e) {
-        LOG_WRN("inferzero: the GPU self-check could not run (%s): not checked\n", e.what());
+        LOG_WRN("prometheus: the GPU self-check could not run (%s): not checked\n", e.what());
         return;
       }
       double err = 0;
@@ -870,7 +870,7 @@
       char d[160];
       if (test) snprintf(d, sizeof d, "a test: ARC_SELF_CHECK=2; measured %.2g", measured);
       else snprintf(d, sizeof d, finite ? "a relative error of %.2g" : "values that are not numbers", rel);
-      LOG_WRN("inferzero: the GPU's matrix kernels gave wrong results in the start-up check (%s against the CPU): "
+      LOG_WRN("prometheus: the GPU's matrix kernels gave wrong results in the start-up check (%s against the CPU): "
               "answers will be wrong. Install Intel's current Arc / Core Ultra graphics driver\n", d);
       std::lock_guard<std::mutex> g(ClRt::driver_warning_mu());
       std::string& w8 = ClRt::driver_warning();
@@ -1021,9 +1021,9 @@
         if (getenv("ARC_XMX_Q8_TEST") && atoi(getenv("ARC_XMX_Q8_TEST")) == 1) bad += " (a test: ARC_XMX_Q8_TEST=1)";
         moe_q8_xmx_ok_ = bad == bad_before_q8;
         if (moe_q8_xmx_ok_)
-          LOG_DBG("inferzero: the native Q8_0 form's MoE tiles on XMX: the same results as DP4a bit for bit\n");
+          LOG_DBG("prometheus: the native Q8_0 form's MoE tiles on XMX: the same results as DP4a bit for bit\n");
         else
-          zlog::eprintf("inferzero: the MoE expert tiles of the native Q8_0 form (ARC_INK_MOE_GEMM's per-32 types) DIFFER "
+          zlog::eprintf("prometheus: the MoE expert tiles of the native Q8_0 form (ARC_INK_MOE_GEMM's per-32 types) DIFFER "
                         "on XMX from DP4a (%s ): DP4a kept for them, XMX for the rest (please report)\n",
                         bad.substr(bad_before_q8.size()).c_str());
         bad = bad_before_q8;
@@ -1054,9 +1054,9 @@
         if (getenv("ARC_XMX_Q8_TEST") && atoi(getenv("ARC_XMX_Q8_TEST")) == 2) bad += " (a test: ARC_XMX_Q8_TEST=2)";
         moe_situ_xmx_ok_ = bad == bad_before_situ;
         if (moe_situ_xmx_ok_)
-          LOG_INF("inferzero: Inkling's MoE tiles with situ on XMX: the same results as DP4a bit for bit\n");
+          LOG_INF("prometheus: Inkling's MoE tiles with situ on XMX: the same results as DP4a bit for bit\n");
         else
-          zlog::eprintf("inferzero: Inkling's MoE expert tiles with situ DIFFER on XMX from DP4a (%s ): DP4a kept for "
+          zlog::eprintf("prometheus: Inkling's MoE expert tiles with situ DIFFER on XMX from DP4a (%s ): DP4a kept for "
                         "them, XMX for the rest (please report)\n", bad.substr(bad_before_situ.size()).c_str());
         bad = bad_before_situ;
       }
@@ -1125,24 +1125,24 @@
         moe_lean_q8_ok_ = moe_lean_ok_ && q8_checked;
         moe_lean_2d_ok_ = moe_lean_ok_ && d2_checked;
         if (moe_lean_ok_)
-          LOG_INF("inferzero: the lean MoE expert tiles on XMX: the same results as today's bit for bit "
+          LOG_INF("prometheus: the lean MoE expert tiles on XMX: the same results as today's bit for bit "
                   "(ARC_MOE_LEAN=0 off)\n");
         // (ARC_MOE_LEAN=2 said where it takes effect or why not: the owners on #121 / #122 asked, 2026-12-18. A 2D form
         //  that fails its check turns every lean tile off, the line below)
         if (moe_lean_ok_ && moe_lean_level() == 2)
-          zlog::eprintf("inferzero: ARC_MOE_LEAN=2: %s\n",
+          zlog::eprintf("prometheus: ARC_MOE_LEAN=2: %s\n",
                         moe_lean_2d_ok_
                             ? "the down projections' lean tile with 2D block reads (form c, the same results bit for "
                               "bit) in one-pass expert layers"
                             : "this GPU has no 2D block reads: the lean tile without them");
         if (!moe_lean_ok_)
-          zlog::eprintf("inferzero: ARC_MOE_LEAN: the lean MoE expert tiles DIFFER on XMX (%s ): today's tiles kept "
+          zlog::eprintf("prometheus: ARC_MOE_LEAN: the lean MoE expert tiles DIFFER on XMX (%s ): today's tiles kept "
                         "(please report)\n", bad.substr(bad_before_lean.size()).c_str());
         bad = bad_before_lean;
       }
       if (cl_.sg8 && moe_x8_env() && mode == 0) {
         moe_x8_ok_ = bad == bad_before_moe;
-        zlog::eprintf("inferzero: the MoE expert GEMMs on 8-lane XMX (gemm_x8 tiles, ARC_MOE_X8=1%s): %s\n",
+        zlog::eprintf("prometheus: the MoE expert GEMMs on 8-lane XMX (gemm_x8 tiles, ARC_MOE_X8=1%s): %s\n",
                       moe_dpasw_on() ? ", the split DPAS: ARC_MOE_DPASW=1" : "",
                       moe_x8_ok_ ? "the same results as DP4a bit for bit"
                                  : ("DIFFER from DP4a (" + bad.substr(bad_before_moe.size()) + " ): DP4a kept for them (please report)").c_str());
@@ -1176,7 +1176,7 @@
           bad += std::string(" moe-xw8 does not build (") + e.what() + ")";
         }
         moe_xw8_ok_ = bad == bad_before_xw8;
-        zlog::eprintf("inferzero: the MoE expert GEMMs on 8-lane XMX, wide tiles (moe_xw8, ARC_MOE_XW8=1%s): %s\n",
+        zlog::eprintf("prometheus: the MoE expert GEMMs on 8-lane XMX, wide tiles (moe_xw8, ARC_MOE_XW8=1%s): %s\n",
                       mode == 2 ? "; alone, the dense GEMMs stay on DP4a" : "",
                       moe_xw8_ok_ ? "the same results as DP4a bit for bit"
                                   : ("DIFFER from DP4a (" + bad.substr(bad_before_xw8.size()) + " ): not used (please report)").c_str());
@@ -1270,7 +1270,7 @@
         const bool faster = best[1] < 0.97 * best[0];
         // (which kernel was timed: gemm.cl's / gemm_x8's W8 GEMM; the 140T / Alchemist preset's gemm_xw8 skips this
         //  check, so a model in the preset is not judged by it: issue #71's log, 2026-11-21)
-        zlog::eprintf("inferzero: XMX speed check (a 512 x 17408 x 5120 GEMM, %s against DP4a): DP4a %.1f ms, XMX %.1f ms: %s\n",
+        zlog::eprintf("prometheus: XMX speed check (a 512 x 17408 x 5120 GEMM, %s against DP4a): DP4a %.1f ms, XMX %.1f ms: %s\n",
                 cl_.sg8 ? "gemm_x8" : "gemm.cl -DXMX", best[0], best[1], faster ? "XMX" : "DP4a");
         if (!faster) {
           xmx_slow_ = true;
@@ -1280,10 +1280,10 @@
     } catch (const zrt::GpuWaitError&) {
       throw;  // (a split model's GPU that hangs: not a verdict on XMX, which is kept for the process)
     } catch (const std::exception& e) {
-      zlog::eprintf("inferzero: XMX kernels do not build here (%s): DP4a\n", e.what());
+      zlog::eprintf("prometheus: XMX kernels do not build here (%s): DP4a\n", e.what());
       return false;
     }
-    if (!bad.empty()) zlog::eprintf("inferzero: %s results differ from DP4a (%s ): %s (please report)\n", mode ? "H8 XMX" : "XMX", bad.c_str(), mode ? "H8 off" : "DP4a");
+    if (!bad.empty()) zlog::eprintf("prometheus: %s results differ from DP4a (%s ): %s (please report)\n", mode ? "H8 XMX" : "XMX", bad.c_str(), mode ? "H8 off" : "DP4a");
     return bad.empty();
   }
 

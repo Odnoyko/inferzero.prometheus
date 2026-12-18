@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 
 int main() {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-  const fs::path root = fs::temp_directory_path() / ("inferzero-test-app-dir-" + std::to_string(stamp));
+  const fs::path root = fs::temp_directory_path() / ("prometheus-test-app-dir-" + std::to_string(stamp));
   const fs::path data = root / u8"данные-猫";
 #ifdef _WIN32
   _wputenv_s(L"ARC_DATA_DIR", data.c_str());
@@ -40,7 +40,7 @@ int main() {
   const fs::path marker = actual / "gpu_hang.txt";
   if (!fs::is_regular_file(marker)) return 6;
 
-  const fs::path ascii("inferzero-test-plain");
+  const fs::path ascii("prometheus-test-plain");
   const fs::path ascii_sessions(ascii.string() + "/zero/sessions");
   const fs::path ascii_prefix(ascii.string() + "/zero/prefix");
   const fs::path ascii_context(ascii.string() + "/zero/ctx-auto.txt");

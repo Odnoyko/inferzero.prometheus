@@ -19,7 +19,7 @@ extern char** environ;
 
 namespace srvstart {
 
-// bin\PREBUILT.txt's first line ("inferzero 2026.11.12.12 (built ..., commit ...)") in a package; else a build here
+// bin\PREBUILT.txt's first line ("prometheus 2026.11.12.12 (built ..., commit ...)") in a package; else a build here
 inline std::string version(const std::filesystem::path& exe_dir) {
   std::ifstream f(exe_dir / "PREBUILT.txt");
   std::string l;
@@ -28,7 +28,7 @@ inline std::string version(const std::filesystem::path& exe_dir) {
     while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
     return l;
   }
-  return std::string("inferzero built from source (") + __DATE__ + ")";
+  return std::string("prometheus built from source (") + __DATE__ + ")";
 }
 // the system: "Windows 11 build 26200"; Linux: /etc/os-release's PRETTY_NAME and the kernel ("Ubuntu 24.04.3 LTS,
 // kernel 6.6.87.2-microsoft-standard-WSL2")

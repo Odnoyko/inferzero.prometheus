@@ -18,7 +18,7 @@ static ssize_t test_pread(int fd, void* dst, size_t n, off_t off) {
 #include "../src/platform.h"
 #undef pread
 int main() {
-  char path[] = "/tmp/inferzero-read-XXXXXX";
+  char path[] = "/tmp/prometheus-read-XXXXXX";
   int fd = mkstemp(path);
   if (fd < 0) return 1;
   char expected[16384];

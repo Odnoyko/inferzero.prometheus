@@ -1,8 +1,8 @@
-// inferzero: the subset of the OpenCL API the engine uses (it began as an OpenCL engine), implemented on Level Zero, so that
+// prometheus: the subset of the OpenCL API the engine uses (it began as an OpenCL engine), implemented on Level Zero, so that
 // zero/engine.h (begun as a copy of the OpenCL engine's src/engine.h) runs unchanged on top of it. Buffers are device USM allocations (a sub-buffer is
 // a pointer into its parent), commands go to one in-order immediate command list (the same order as the former OpenCL engine's in-order
 // OpenCL queue, hence the same results), and kernels are the native binaries of the OpenCL compiler: built through
-// OpenCL.dll (loaded under other names) and the kernel cache (%USERPROFILE%\.inferzero\kernels) is the one the OpenCL engine used.
+// OpenCL.dll (loaded under other names) and the kernel cache (%USERPROFILE%\.prometheus\kernels) is the one the OpenCL engine used.
 #pragma once
 #include "../src/app_dir.h"
 #include "../src/kcache.h"
@@ -145,7 +145,7 @@ struct cl_buffer_region { size_t origin, size; };
 //  under running threads)
 [[noreturn]] inline void cl_fail(int e, const char* file, int line, const char* expr) {
   char d[512];
-  snprintf(d, sizeof d, "inferzero error %d at %s:%d: %s", e, file, line, expr);
+  snprintf(d, sizeof d, "prometheus error %d at %s:%d: %s", e, file, line, expr);
   LOG_ERR("%s\n", d);
   if (ze_fail_hook) ze_fail_hook();
   fflush(stderr);
@@ -432,7 +432,7 @@ inline void idle_from_wait() {
   std::call_once(f, [] {
     std::atexit([] {
       const uint64_t n = idle_n.load(), ns = idle_ns.load();
-      zlog::eprintf("inferzero: ARC_LAUNCH_STATS: %llu host waits followed by work (the prompt's too); from a wait's end "
+      zlog::eprintf("prometheus: ARC_LAUNCH_STATS: %llu host waits followed by work (the prompt's too); from a wait's end "
                     "to the GPU's next work %.1f us a wait, %.1f ms in all\n", (unsigned long long)n,
                     n ? (double)ns / 1000.0 / (double)n : 0.0, (double)ns / 1e6);
     });
@@ -489,7 +489,7 @@ inline bool unordered() {
   static const bool u = [] {
     const bool on = getenv("ARC_ZE_UNORDERED") && atoi(getenv("ARC_ZE_UNORDERED")) != 0;
     if (on)
-      zlog::eprintf("inferzero: ARC_ZE_UNORDERED=1: lists without the in-order flag, launch groups side by side; "
+      zlog::eprintf("prometheus: ARC_ZE_UNORDERED=1: lists without the in-order flag, launch groups side by side; "
                     "ARC_BATCH off\n");
     return on;
   }();
@@ -588,8 +588,8 @@ inline BatchFns& batch_fns(bool say = true) {
   }();
   if (say)
     std::call_once(said, [] {
-      zlog::eprintf(f.ok ? "inferzero: ARC_BATCH=%d: kernels recorded in lists of up to %d\n"
-                         : "inferzero: ARC_BATCH=%d: this driver cannot append lists to an immediate list; off\n",
+      zlog::eprintf(f.ok ? "prometheus: ARC_BATCH=%d: kernels recorded in lists of up to %d\n"
+                         : "prometheus: ARC_BATCH=%d: this driver cannot append lists to an immediate list; off\n",
                     batch_max(), batch_max());
     });
   return f;
@@ -619,7 +619,7 @@ inline BatchAppend batch_append_for(const Dev& d) {
   auto ext = zl ? (PFN_ext)plat::dl_sym(zl, "zeDriverGetExtensionFunctionAddress") : nullptr;
   void* p = nullptr;
   if (ext && ext(d.zdrv, "zeCommandListImmediateAppendCommandListsExp", &p) == 0) f = (BatchAppend)p;
-  if (!f) zlog::eprintf("inferzero: GPU %d's driver cannot append lists to an immediate list: ARC_BATCH off there\n", d.index);
+  if (!f) zlog::eprintf("prometheus: GPU %d's driver cannot append lists to an immediate list: ARC_BATCH off there\n", d.index);
   by_drv.push_back({d.zdrv, f});
   return keep(f);
 }
@@ -854,7 +854,7 @@ inline uint64_t wait_limit_ns() {
     double s = e ? atof(e) : 0.0;
     // (at least 5 s: below about 1 s healthy waits would be taken for hangs; any value with ARC_GPU_FAULT_TEST)
     if (s > 0 && s < 5 && !getenv("ARC_GPU_FAULT_TEST")) {
-      LOG_WRN("inferzero: ARC_GPU_WAIT_S=%s is below 5 s: 5 s used\n", e);
+      LOG_WRN("prometheus: ARC_GPU_WAIT_S=%s is below 5 s: 5 s used\n", e);
       s = 5;
     }
     return s > 0 ? (uint64_t)std::max(1.0, s * 1e9) : UINT64_MAX;
@@ -867,7 +867,7 @@ inline bool wait_stats_on() {
   static const bool on = [] {
     const char* e = getenv("ARC_WAIT_STATS");
     if (!e || atoi(e) == 0) return false;
-    std::atexit([] { zlog::eprintf("inferzero: the longest single GPU wait: %.3f s\n", wait_max_ns.load() / 1e9); });
+    std::atexit([] { zlog::eprintf("prometheus: the longest single GPU wait: %.3f s\n", wait_max_ns.load() / 1e9); });
     return true;
   }();
   return on;
@@ -1047,7 +1047,7 @@ inline ze_command_list_handle_t copy_list() {
   if (D().cl_copy) return D().cl_copy;
   int ord = 0, idx = 0;
   D().cl_copy = new_copy_list(&D().cl_copy_kind, &ord, &idx);
-  zlog::eprintf("inferzero: expert copies on a %s (queue group %d, queue %d)\n", D().cl_copy_kind, ord, idx);
+  zlog::eprintf("prometheus: expert copies on a %s (queue group %d, queue %d)\n", D().cl_copy_kind, ord, idx);
   return D().cl_copy;
 }
 // A split model's pipelined sums (zero/mgpu/engine_tp.h, ARC_TP_PIPE): a copy list of their own next to `cl`, on the
@@ -1058,7 +1058,7 @@ inline ze_command_list_handle_t tp_copy_list() {
   const char* kind = "";
   int ord = 0, idx = 0;
   D().cl_tp = new_copy_list(&kind, &ord, &idx);
-  zlog::eprintf("inferzero: GPU %d: the split model's sums copy on a %s (queue group %d, queue %d)\n", D().index, kind,
+  zlog::eprintf("prometheus: GPU %d: the split model's sums copy on a %s (queue group %d, queue %d)\n", D().index, kind,
           ord, idx);
   return D().cl_tp;
 }
@@ -1193,7 +1193,7 @@ inline const GrfSpec& grf_spec() {
       const std::string key = eq == std::string::npos ? "" : item.substr(0, eq);
       const int v = eq == std::string::npos ? 0 : atoi(item.c_str() + eq + 1);
       if (key.empty() || (v != 128 && v != 256)) {
-        zlog::eprintf("inferzero: ARC_GRF: \"%s\" ignored (name=128 / name=256, or all=128 / all=256)\n", item.c_str());
+        zlog::eprintf("prometheus: ARC_GRF: \"%s\" ignored (name=128 / name=256, or all=128 / all=256)\n", item.c_str());
         continue;
       }
       if (key == "all") g.all = v;
@@ -1201,7 +1201,7 @@ inline const GrfSpec& grf_spec() {
       said += (said.empty() ? "" : ", ") + key + "=" + std::to_string(v);
     }
     if (!said.empty())
-      zlog::eprintf("inferzero: ARC_GRF (a test): register files by hand, over the family switches: %s%s\n", said.c_str(),
+      zlog::eprintf("prometheus: ARC_GRF (a test): register files by hand, over the family switches: %s%s\n", said.c_str(),
                     g.all && !g.by_name.empty() ? " (the named kernels over all=)" : "");
     return g;
   }();
@@ -1227,7 +1227,7 @@ inline bool grf_256_ok() {
   if (!grf_xe_lp()) return true;
   static std::atomic<bool> said{false};
   if (!said.exchange(true))
-    zlog::eprintf("inferzero: ARC_GRF: 256 ignored on this GPU (Xe-LP has no 256-register mode)\n");
+    zlog::eprintf("prometheus: ARC_GRF: 256 ignored on this GPU (Xe-LP has no 256-register mode)\n");
   return false;
 }
 // this thread's GPU's hardware threads (EUs x threads per EU: a Pro B70 2,048, a B60 1,280); 0 if not known
@@ -1322,7 +1322,7 @@ inline void* device_alloc(size_t n) {
              D().index, r, D().device_bytes / 1073741824.0);
     if (oom_throws) throw std::runtime_error(msg);
     // (the end of the process: an error line, and the GPU and RAM numbers that say why, docs/logging.md)
-    LOG_ERR("inferzero: %s%s%s\n", msg, ze_result_text(r),
+    LOG_ERR("prometheus: %s%s%s\n", msg, ze_result_text(r),
             r == 0x70000002u || r == 0x70000003u ? ": close other programs that use the GPU, or take a smaller context or model" : "");
     if (ze_fail_hook) ze_fail_hook();
     fflush(stderr);
@@ -1636,10 +1636,10 @@ inline bool load(const char* want_name = nullptr, uint32_t want_id = 0) {
     std::string all;
     for (void* p : plats) all += (all.empty() ? "" : ", ") + platform_name(p);
     if (foreign_platform(pn))
-      LOG_WRN("inferzero: the kernels compile on OpenCL platform \"%s\" (%s, driver %s), not Intel's: install Intel's "
+      LOG_WRN("prometheus: the kernels compile on OpenCL platform \"%s\" (%s, driver %s), not Intel's: install Intel's "
               "compute runtime (platforms: %s)\n", pn.c_str(), dname, dver, all.c_str());
     else
-      zlog::eprintf("inferzero: kernels compiled by OpenCL platform \"%s\" (%s, driver %s); platforms: %s\n", pn.c_str(),
+      zlog::eprintf("prometheus: kernels compiled by OpenCL platform \"%s\" (%s, driver %s); platforms: %s\n", pn.c_str(),
                     dname, dver, all.c_str());
   }
   return true;
@@ -1712,12 +1712,12 @@ inline cl_int clEnqueueCopyBuffer(cl_command_queue, cl_mem src, cl_mem dst, size
   if (ev) *ev = nullptr;
   if (!n) return CL_SUCCESS;
   if (!src->absent.empty() || !dst->absent.empty()) {  // (a matrix gemm_check's load left out: no memory to copy)
-    zlog::eprintf("inferzero: copy of %s, which this load did not upload (no_weights; refused)\n",
+    zlog::eprintf("prometheus: copy of %s, which this load did not upload (no_weights; refused)\n",
                   (!src->absent.empty() ? src : dst)->absent.c_str());
     return -30;
   }
   if (so + n > src->size || doff + n > dst->size) {  // (refused as OpenCL does, not copied over what follows)
-    zlog::eprintf("inferzero: copy of %zu bytes past a buffer's end (source %zu + %zu of %zu, destination %zu + %zu of %zu; refused)\n",
+    zlog::eprintf("prometheus: copy of %zu bytes past a buffer's end (source %zu + %zu of %zu, destination %zu + %zu of %zu; refused)\n",
             n, so, n, src->size, doff, n, dst->size);
     return -30;
   }
@@ -1727,11 +1727,11 @@ inline cl_int clEnqueueCopyBuffer(cl_command_queue, cl_mem src, cl_mem dst, size
 }
 inline bool out_of_bounds(const char* what, cl_mem b, size_t off, size_t n) {
   if (b && !b->absent.empty()) {  // (a matrix gemm_check's load left out: no memory to touch)
-    zlog::eprintf("inferzero: %s of %s, which this load did not upload (no_weights; refused)\n", what, b->absent.c_str());
+    zlog::eprintf("prometheus: %s of %s, which this load did not upload (no_weights; refused)\n", what, b->absent.c_str());
     return true;
   }
   if (b && off + n <= b->size) return false;
-  zlog::eprintf("inferzero: %s of %zu bytes at offset %zu past the end of a %zu-byte buffer (refused)\n", what, n,
+  zlog::eprintf("prometheus: %s of %zu bytes at offset %zu past the end of a %zu-byte buffer (refused)\n", what, n,
           off, b ? b->size : (size_t)0);
   return true;
 }
@@ -1739,7 +1739,7 @@ namespace zrt {
 inline void dry_read_note(const char* what, cl_mem b, size_t n) {
   if (!launch_dry.load(std::memory_order_relaxed) || (b && b->dry_read_ok)) return;
   if (dry_reads.fetch_add(1) == 0)
-    zlog::eprintf("inferzero: --spill-dry: a %s of %zu bytes read what no kernel wrote (a self-check without "
+    zlog::eprintf("prometheus: --spill-dry: a %s of %zu bytes read what no kernel wrote (a self-check without "
                   "zrt::LaunchReal, or a host read of results in the step: its forms may differ from a real run's)\n",
                   what, n);
 }
@@ -2060,7 +2060,7 @@ inline void grf_refuse(ZKernel* k, uint32_t asked) {
     if (!a || zeKernelCreate(a->m, &kd, &k->alt) != ZE_RESULT_SUCCESS) {
       k->alt = nullptr;
       k->grf_own = nullptr;  // (nothing to fall back on: the launch goes on as it would have, said by its own check)
-      LOG_WRN("inferzero: ARC_GRF: %s: its own build could not be made; the override stays\n", k->name.c_str());
+      LOG_WRN("prometheus: ARC_GRF: %s: its own build could not be made; the override stays\n", k->name.c_str());
       return;
     }
     if (own->indirect) zeKernelSetIndirectAccess(k->alt, 7);
@@ -2082,10 +2082,10 @@ inline void grf_refuse(ZKernel* k, uint32_t asked) {
   std::lock_guard<std::mutex> g(mu);
   if (!said.insert(k->name).second) return;
   if (k->spill_rb)  // (the rebuild on spill, ClRt::spill_rebuild: back to the 128 build, which spills)
-    LOG_WRN("inferzero: kernel %s: a launch asks %u work-items, its 256-register rebuild (made because its 128 build "
+    LOG_WRN("prometheus: kernel %s: a launch asks %u work-items, its 256-register rebuild (made because its 128 build "
             "spills with this driver) takes at most %u; back to the 128 build\n", k->name.c_str(), asked, k->grf_max);
   else
-    LOG_WRN("inferzero: ARC_GRF: %s=%d refused: a launch asks %u work-items, its build at %d registers takes at most %u; "
+    LOG_WRN("prometheus: ARC_GRF: %s=%d refused: a launch asks %u work-items, its build at %d registers takes at most %u; "
             "the kernel keeps its own register file\n", k->name.c_str(), ovr, asked, ovr, k->grf_max);
 }
 }  // namespace zrt
@@ -2199,7 +2199,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
   for (cl_uint d = 0; d < dim; ++d) {
     if (g[d] == 0) return CL_SUCCESS;  // (nothing to run: no launch, rather than a zero-size one the driver may refuse)
     if (g[d] > UINT32_MAX) {           // (a size past 32 bits would run a truncated grid)
-      zlog::eprintf("inferzero: %s: global size %zu past 32 bits (refused)\n", k->name.c_str(), g[d]);
+      zlog::eprintf("prometheus: %s: global size %zu past 32 bits (refused)\n", k->name.c_str(), g[d]);
       return -63;  // (CL_INVALID_GLOBAL_WORK_SIZE)
     }
     gs[d] = (uint32_t)g[d];
@@ -2225,7 +2225,7 @@ inline cl_int clEnqueueNDRangeKernel(cl_command_queue, cl_kernel k, cl_uint dim,
     // OpenCL would run a smaller last work-group; here the last group runs whole and its extra work-items would
     // read and write past the data. A launch like that is a bug in the caller (round the global size and give the
     // kernel a bounds check), so it fails loudly instead of corrupting memory.
-    zlog::eprintf("inferzero: %s: global size %u x %u x %u is not a multiple of the work-group %u x %u x %u\n",
+    zlog::eprintf("prometheus: %s: global size %u x %u x %u is not a multiple of the work-group %u x %u x %u\n",
             k->name.c_str(), gs[0], gs[1], gs[2], ls[0], ls[1], ls[2]);
     return -54;  // (CL_INVALID_WORK_GROUP_SIZE)
   }
@@ -2388,7 +2388,7 @@ struct ClRt {
       pd.stype = ZE_STYPE_DEVICE_PROPERTIES;
       if (zeDeviceGetProperties(zrt::D().dev, &pd) == ZE_RESULT_SUCCESS && (!have0 || pd.deviceId != p0.deviceId) &&
           !zrt::rcl::device_for(pd.name, pd.deviceId, cldev, clctx))
-        LOG_WRN("inferzero: no OpenCL device for GPU %d (%s): its kernels are built for GPU 0's kind\n", zrt::D().index, pd.name);
+        LOG_WRN("prometheus: no OpenCL device for GPU %d (%s): its kernels are built for GPU 0's kind\n", zrt::D().index, pd.name);
     }
     char name[256] = {}, drv[256] = {};
     zrt::rcl::getDeviceInfo(cldev, 0x102B, sizeof(name) - 1, name, nullptr);  // CL_DEVICE_NAME
@@ -2411,7 +2411,7 @@ struct ClRt {
       for (int i = 0; parsed && i < 4; ++i)
         if (v[i] != ok[i]) { older = v[i] < ok[i]; break; }
       if (older && !said_drv.exchange(true)) {
-        LOG_WRN("inferzero: the Intel graphics driver is %s, older than 32.0.101.8976, the oldest measured right: "
+        LOG_WRN("prometheus: the Intel graphics driver is %s, older than 32.0.101.8976, the oldest measured right: "
                 "answers may be wrong (Windows Update can install an old driver over a newer one). Install Intel's "
                 "current Arc / Core Ultra graphics driver\n", dv);
         // (W2, 2026-11-20: also for the web UI and the launchers, through serverz's /props "driver_warning")
@@ -2435,7 +2435,7 @@ struct ClRt {
       //  of GPU 0's kind, engine_tp.h refuses others)
       static std::atomic<bool> said{false};
       if (!sg8 && !said.exchange(true))
-        zlog::eprintf("inferzero: GPU 0 (%s): no 8-lane sub-groups, so the 16-lane kernels\n", name);
+        zlog::eprintf("prometheus: GPU 0 (%s): no 8-lane sub-groups, so the 16-lane kernels\n", name);
       // (Alchemist: kernels in recorded lists by default, zrt::batch_max; GPU 0's from the same rule as the others',
       //  batch_default_for, on Windows and Linux. Until 2026-11-21 (release .21.06) this line was Windows-only, so
       //  .21.05's Linux default reached only a split model's other GPUs: one A750 stayed unbatched, hakangit, #72)
@@ -2535,10 +2535,10 @@ struct ClRt {
     std::vector<int> o;
     if (gpuorder::load(file, key, n, o)) {
       const std::string file_text = plat::path_utf8(file);
-      zlog::eprintf("inferzero: GPU order %s, from the host links timed before (%s)\n", gpuorder::join(o).c_str(),
+      zlog::eprintf("prometheus: GPU order %s, from the host links timed before (%s)\n", gpuorder::join(o).c_str(),
                     file_text.c_str());
     } else {
-      if (!time_host_links(drv, all, g)) { LOG_WRN("inferzero: the GPUs' host links could not be timed: the driver's order\n"); return; }
+      if (!time_host_links(drv, all, g)) { LOG_WRN("prometheus: the GPUs' host links could not be timed: the driver's order\n"); return; }
       o = gpuorder::rank(g);
       std::string note;
       char b[96];
@@ -2546,16 +2546,16 @@ struct ClRt {
         snprintf(b, sizeof b, "%sGPU %zu %s: host -> %.1f, -> host %.1f GB/s", k ? "; " : "", k, g[k].id.c_str(), g[k].h2d, g[k].d2h);
         note += b;
       }
-      zlog::eprintf("inferzero: GPU order %s, from the host links (%s)\n", gpuorder::join(o).c_str(), note.c_str());
+      zlog::eprintf("prometheus: GPU order %s, from the host links (%s)\n", gpuorder::join(o).c_str(), note.c_str());
       if (!gpuorder::save(file, key, o, note))
-        LOG_WRN("inferzero: cannot write %s: the links are timed again next start\n", plat::path_utf8(file).c_str());
+        LOG_WRN("prometheus: cannot write %s: the links are timed again next start\n", plat::path_utf8(file).c_str());
     }
     bool same = true;  // (the driver's own order: nothing to change)
     for (size_t k = 0; k < o.size(); ++k) same = same && o[k] == (int)k;
     if (same) return;
     gpu_order() = o;
     if (split_gpus() <= 1)
-      zlog::eprintf("inferzero: one GPU: the driver's GPU %d (%s), the best-linked of %zu alike cards. ARC_GPU_ORDER=N "
+      zlog::eprintf("prometheus: one GPU: the driver's GPU %d (%s), the best-linked of %zu alike cards. ARC_GPU_ORDER=N "
                     "picks another (0: the driver's first); cards timed while busy: delete gpu_order.txt\n",
                     o[0], g[(size_t)o[0]].id.c_str(), n);
   }
@@ -2667,7 +2667,7 @@ struct ClRt {
     std::thread([] {
       for (int i = 0; i < 300 && !done.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
       if (!done.load()) {
-        LOG_ERR("inferzero: the GPU named by the hang marker did not answer in 30 s (its start or its test): restart "
+        LOG_ERR("prometheus: the GPU named by the hang marker did not answer in 30 s (its start or its test): restart "
                 "the computer before using the GPU again\n");
         fflush(stderr);
         _Exit(gpufail::Hang);
@@ -2857,7 +2857,7 @@ struct ClRt {
           ZE_CHECK(zeContextCreate(gpu_drv[i], &cd, &d->zctx));
           drv_ctx.push_back({gpu_drv[i], d->zctx});
         }
-        zlog::eprintf("inferzero: GPU %d is on another Level Zero driver than GPU 0: its own context\n", i);
+        zlog::eprintf("prometheus: GPU %d is on another Level Zero driver than GPU 0: its own context\n", i);
       }
       uint32_t nm = 1;
       ze_device_memory_properties_t mp{};
@@ -2884,7 +2884,7 @@ struct ClRt {
       ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, (uint32_t)d->q_ord, (uint32_t)d->q_idx,
                                  zrt::unordered() ? 0u : 2u /* in order */, 2 /* asynchronous */, 0};
       ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx_of(*d), d->dev, &qd, &d->cl));
-      if (sim) zlog::eprintf("inferzero: ARC_TP_SIM: shard %d on queue group %d, queue %d\n", i, d->q_ord, d->q_idx);
+      if (sim) zlog::eprintf("prometheus: ARC_TP_SIM: shard %d on queue group %d, queue %d\n", i, d->q_ord, d->q_idx);
       zrt::devs.push_back(d);
     }
     return n;
@@ -2995,7 +2995,7 @@ struct ClRt {
         // (which build failed: its options and the program's kernels, so a compiler crash can be built alone with
         //  ocloc; until 2026-12-18 only the build log and clrt.h's line, #229)
         zlog::eprintf("build log:\n%s\n", log.c_str());
-        zlog::eprintf("inferzero: the kernel build that failed: options \"%s\", kernels %s (source %zu bytes, "
+        zlog::eprintf("prometheus: the kernel build that failed: options \"%s\", kernels %s (source %zu bytes, "
                       "%016llx)\n",
                       opts.c_str(), kernel_names(src).c_str(), src.size(), (unsigned long long)fnv1a(src));
         CL_CHECK(err);
@@ -3123,7 +3123,7 @@ struct ClRt {
           try {
             a256 = build(src, zrt::grf_set(prog->opts, 256), true, true);
           } catch (const std::exception& e) {
-            LOG_WRN("inferzero: kernel %s spills %u bytes per thread at 128 registers; its build at 256 failed (%s), "
+            LOG_WRN("prometheus: kernel %s spills %u bytes per thread at 128 registers; its build at 256 failed (%s), "
                     "kept at 128\n", k->name.c_str(), kp.spillMemSize, e.what());
           }
         }
@@ -3143,7 +3143,7 @@ struct ClRt {
           k->spill_rb = true;
           k->opts = a->opts;
           if (say_once(k->name + "|" + prog->opts))
-            LOG_INF("inferzero: kernel %s spills %u bytes per thread at 128 registers with this driver: rebuilt at 256 "
+            LOG_INF("prometheus: kernel %s spills %u bytes per thread at 128 registers with this driver: rebuilt at 256 "
                     "(%u there; build options: %s)\n", k->name.c_str(), sp, np.spillMemSize, prog->opts.c_str());
           sp = np.spillMemSize ? np.spillMemSize : test ? 1 : 0;
           cur = a;
@@ -3160,7 +3160,7 @@ struct ClRt {
         try {
           cur->narrow = build(src, cur->opts + " " + nd, true, true);
         } catch (const std::exception& e) {
-          LOG_WRN("inferzero: kernel %s spills %u bytes per thread; its narrower form (%s) failed to build (%s)\n",
+          LOG_WRN("prometheus: kernel %s spills %u bytes per thread; its narrower form (%s) failed to build (%s)\n",
                   k->name.c_str(), sp, nd, e.what());
         }
       }
@@ -3180,7 +3180,7 @@ struct ClRt {
       k->grf_max = np.maxNumSubgroups * (np.requiredSubgroupSize ? np.requiredSubgroupSize : np.maxSubgroupSize);
     k->opts = n->opts;
     if (say_once(k->name + "|" + cur->opts + "|narrow"))
-      LOG_INF("inferzero: kernel %s spills %u bytes per thread with this driver: its narrower form %s used (%u there, "
+      LOG_INF("prometheus: kernel %s spills %u bytes per thread with this driver: its narrower form %s used (%u there, "
               "the same results; build options: %s)\n", k->name.c_str(), sp, nd, np.spillMemSize, cur->opts.c_str());
   }
   cl_kernel kernel(cl_program prog0, const char* name) {
@@ -3259,7 +3259,7 @@ struct ClRt {
           //  split of unlike cards reports the same kernel spilling on the second kind too)
           if (said.insert(std::string(name) + "|" + prog->opts + "|" + device_id).second)
             // (information, not a fault: a form that spills can be the fastest one, docs/spills.md "The rule")
-            LOG_INF("inferzero: kernel %s spills %u bytes per thread to memory (build options: %s): for information, "
+            LOG_INF("prometheus: kernel %s spills %u bytes per thread to memory (build options: %s): for information, "
                     "nothing to do\n", name, kp.spillMemSize, prog->opts.c_str());
         }
       }

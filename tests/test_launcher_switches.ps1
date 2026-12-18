@@ -67,7 +67,7 @@ $ast = [Management.Automation.Language.Parser]::ParseFile($zs, [ref]$null, [ref]
 $join = @($ast.EndBlock.Statements |
   Where-Object { $_.Extent.Text -match '^\$(GpuOrder|TensorSplit) = .* -join' })
 if ($join.Count -ne 2) { $bad.Add("zero-server.ps1: $($join.Count) lines that join -GpuOrder / -TensorSplit, not 2") }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "inferzero-lists-$PID.ps1"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "prometheus-lists-$PID.ps1"
 $text = @($ast.ParamBlock.Extent.Text) + @($join | ForEach-Object { $_.Extent.Text })
 $text += '"order=$GpuOrder split=$TensorSplit"'
 [IO.File]::WriteAllText($tmp, ($text -join "`n"), (New-Object Text.UTF8Encoding $true))

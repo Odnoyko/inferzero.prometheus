@@ -212,7 +212,7 @@ int gemv_v_rows(const GpuWeight& w) const {
   //  of 0 and a launch skipped without a word, the output left as it was: such values are ignored, with a note)
   static const int force_env = [] {
     const int v = getenv("ARC_GVROWS") ? atoi(getenv("ARC_GVROWS")) : 0;
-    if (v < 0 || v > 8) zlog::eprintf("inferzero: ARC_GVROWS=%d ignored (1-8)\n", v);
+    if (v < 0 || v > 8) zlog::eprintf("prometheus: ARC_GVROWS=%d ignored (1-8)\n", v);
     return v >= 1 && v <= 8 ? v : 0;
   }();
   // (a Data Center GPU Max: one row, as ARC_GVROWS=1; see xehpc_on in zero/xe2/engine_xe2.h)
@@ -408,7 +408,7 @@ bool gemv_splitk(const GpuWeight& w, int& grows, int& split) const {
   if (log) {
     std::lock_guard<std::mutex> lk(mu);
     if (seen.insert({w.N, w.K}).second)
-      zlog::eprintf("inferzero: ARC_GEMV_SPLITK: %d x %d (type %d): %d rows a sub-group, split %d\n", w.N, w.K,
+      zlog::eprintf("prometheus: ARC_GEMV_SPLITK: %d x %d (type %d): %d rows a sub-group, split %d\n", w.N, w.K,
                     (int)w.type, bg, bs);
   }
   return true;

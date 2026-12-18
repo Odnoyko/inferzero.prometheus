@@ -1,13 +1,13 @@
-# inferzero's server in a container: `docker compose up -d` in this folder, then http://127.0.0.1:8090/ (the web UI,
+# prometheus's server in a container: `docker compose up -d` in this folder, then http://127.0.0.1:8090/ (the web UI,
 # and the OpenAI API at /v1). Linux hosts with an Intel Arc GPU and its kernel driver (i915 or xe); the GPU runtime is
 # inside the image. It has run on Unraid with a B580 and with Pro B50s; please report other systems.
 services:
-  inferzero:
+  prometheus:
     build:
       context: .
       args:
-        INFERZERO_RELEASE: latest   # or a release tag, e.g. 2026.11.18.05
-    image: inferzero:latest
+        PROMETHEUS_RELEASE: latest   # or a release tag, e.g. 2026.11.18.05
+    image: prometheus:latest
     restart: unless-stopped
     init: true                      # (a small init as PID 1: `docker compose stop` also stops a download)
     stop_grace_period: 60s          # (a stop sends SIGTERM, then SIGKILL after this. serverz handles SIGTERM
@@ -33,6 +33,6 @@ services:
       OPTIONS: ""                   # speed and accuracy options (docs/options.md), e.g. "copy_draft,xcpu=off,budget=12"
     volumes:   # (${HOME}: yours when you are in the docker group; under sudo it is root's, so the models go there)
       - ${HOME}/.cache/huggingface:/root/.cache/huggingface   # the models (shared with a host install)
-      - ${HOME}/.inferzero:/root/.inferzero                   # compiled kernels, expert files, settings, the
+      - ${HOME}/.prometheus:/root/.prometheus                   # compiled kernels, expert files, settings, the
                                                               #  server's log (logs/server.log; earlier runs next to it)
       # (files written there belong to root on the host; a folder missing on the host is made by Docker)

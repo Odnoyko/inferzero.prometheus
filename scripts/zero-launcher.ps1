@@ -1,4 +1,4 @@
-# inferzero launcher: a window with every model (and variant) serverz.exe finds, what each supports, how its automatic
+# prometheus launcher: a window with every model (and variant) serverz.exe finds, what each supports, how its automatic
 # context was counted (GPU memory by part) and whether the options as set fit, every server option, presets, and the
 # running server (state, GPU memory, requests and speeds, its log). Start / Stop go through zero-server.ps1, so the server
 # keeps running after the window closes. Minimized, it waits in the tray.
@@ -29,9 +29,9 @@ public static class ArcWin {
 }
 # (the window started by zero-launcher.cmd: its console is not needed; a terminal the user opened is left alone)
 if ($HideConsole) { try { $cw = [ArcWin]::GetConsoleWindow(); if ($cw -ne [IntPtr]::Zero) { [void][ArcWin]::ShowWindow($cw, 0) } } catch {} }
-# (its own taskbar button with the inferzero icon: without an app id of its own the window was grouped under
+# (its own taskbar button with the prometheus icon: without an app id of its own the window was grouped under
 #  PowerShell, whose button showed no icon of the launcher; the user, 2026-11-22)
-try { [void][ArcWin]::SetCurrentProcessExplicitAppUserModelID("inferzero.launcher") } catch {}
+try { [void][ArcWin]::SetCurrentProcessExplicitAppUserModelID("prometheus.launcher") } catch {}
 try { [void][ArcWin]::SetProcessDPIAware() } catch {}  # (sharp text at 125-200 % scaling; sizes below scale with S)
 [System.Windows.Forms.Application]::EnableVisualStyles()
 # an error inside a WinForms event goes to the message bar, not to .NET's "Unhandled exception" box (before any window)
@@ -46,9 +46,9 @@ function S([double]$px) { [int][math]::Round($px * $script:dpiK) }
 $root = Split-Path $PSScriptRoot -Parent
 $arcServer = Join-Path $PSScriptRoot "zero-server.ps1"
 . (Join-Path $PSScriptRoot "app-dir.ps1")
-$stateDir = Get-AppDir  # (%USERPROFILE%\.inferzero; renamed from arcinfer once)
+$stateDir = Get-AppDir  # (%USERPROFILE%\.prometheus; renamed from arcinfer once)
 New-Item -ItemType Directory -Force $stateDir | Out-Null
-# the engine: inferzero (bin\serverz.exe; MoE experts streamed from the SSD); the model list and its contexts come
+# the engine: prometheus (bin\serverz.exe; MoE experts streamed from the SSD); the model list and its contexts come
 # from it
 function Exe { Join-Path $root "bin\serverz.exe" }
 $exe = Exe
@@ -100,7 +100,7 @@ $markDim = if ($dark) { RGB 43 52 64 } else { RGB 201 211 222 }
 $taskbarDark = $dark
 try { $taskbarDark = (Get-ItemPropertyValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" SystemUsesLightTheme -ErrorAction Stop) -eq 0 } catch {}
 
-# ---- the inferzero mark: 4 x 4 rounded tiles, the lit ones drawing a Z (site/icon.svg, the web UI's /icon.svg).
+# ---- the prometheus mark: 4 x 4 rounded tiles, the lit ones drawing a Z (site/icon.svg, the web UI's /icon.svg).
 # Small sizes snap the tiles to whole pixels, so a 16 / 32-pixel icon stays sharp.
 function Draw-ArcMark($g, [single]$x, [single]$y, [single]$size, $lit, $dim) {
   if ($size -le 48) {
@@ -142,11 +142,11 @@ try {
   $sp.FormBorderStyle = "None"; $sp.StartPosition = "CenterScreen"; $sp.ShowInTaskbar = $false; $sp.TopMost = $true
   $sp.AutoScaleMode = "None"; $sp.Size = New-Object System.Drawing.Size((S 440), (S 190))
   $sp.BackColor = $Pal.line; $sp.Padding = New-Object System.Windows.Forms.Padding(1)  # (a 1-pixel frame in the line colour)
-  $sp.Text = "inferzero"
+  $sp.Text = "prometheus"
   $sp.Add_HandleCreated({ param($s) [void][ArcWin]::Dwm($s.Handle, 33, 2); [void][ArcWin]::Dwm($s.Handle, 20, [int]$dark) })
   $in = New-Object System.Windows.Forms.Panel; $in.Dock = "Fill"; $in.BackColor = $Pal.bg
   $sp.Controls.Add($in)
-  # the logo: the inferzero mark in site/icon.svg's colours, drawn into a picture (no Paint event needed)
+  # the logo: the prometheus mark in site/icon.svg's colours, drawn into a picture (no Paint event needed)
   $n = S 72
   $bmp = New-Object System.Drawing.Bitmap($n, $n)
   $g = [System.Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = "AntiAlias"
@@ -154,7 +154,7 @@ try {
   $g.Dispose()
   $pic = New-Object System.Windows.Forms.PictureBox; $pic.Image = $bmp; $pic.Size = New-Object System.Drawing.Size($n, $n)
   $pic.Location = New-Object System.Drawing.Point((S 30), (S 40))
-  $t1 = New-Object System.Windows.Forms.Label; $t1.AutoSize = $true; $t1.Text = "inferzero"; $t1.ForeColor = $Pal.text
+  $t1 = New-Object System.Windows.Forms.Label; $t1.AutoSize = $true; $t1.Text = "prometheus"; $t1.ForeColor = $Pal.text
   $t1.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 20); $t1.Location = New-Object System.Drawing.Point((S 120), (S 38))
   $t2 = New-Object System.Windows.Forms.Label; $t2.AutoSize = $true; $t2.Text = "Local AI on the Intel Arc GPU"; $t2.ForeColor = $Pal.sub
   $t2.Font = New-Object System.Drawing.Font("Segoe UI", 10); $t2.Location = New-Object System.Drawing.Point((S 123), (S 82))
@@ -205,7 +205,7 @@ $script:benching = $false  # (the GPU benchmark running: Start-GpuBench)
 
 Set-Splash "Building the window..." 25
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "inferzero"
+$form.Text = "prometheus"
 $form.AutoScaleMode = "None"  # (sizes are scaled by S here)
 # (clamped to the screen's work area, the taskbar left out: at 150 % 1240 x 820 is 1860 x 1230, taller than a 1080p or
 #  1200p laptop's, and Start / Stop sat below its edge; launcher review 2026-11-19, docs/launcher-research.md section 7)
@@ -429,7 +429,7 @@ $tips = New-Object System.Windows.Forms.ToolTip; $tips.AutoPopDelay = 30000
 Set-Splash "Reading the options..." 45
 . (Join-Path $PSScriptRoot "launcher-switches.ps1")
 $script:catalog = @(Read-OptionCatalog (Join-Path $PSScriptRoot "options.tsv"))
-$optJson = Join-Path $env:USERPROFILE ".inferzero\options.json"
+$optJson = Join-Path $env:USERPROFILE ".prometheus\options.json"
 function Read-OptChoice {
   $c = @{}
   if (Test-Path -LiteralPath $optJson) { try { (Get-Content -Encoding UTF8 -LiteralPath $optJson -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $c[$_.Name] = "$($_.Value)" } } catch {} }
@@ -638,7 +638,7 @@ foreach ($id in $script:advSw) { $o = Get-SwRow $script:catalog $id; if ($o) { A
 [void](Add-Opt "Prompt chunk" $chunkBox "auto: the server's choice (Inkling 2 on an integrated GPU: 4,096, the start line says it; 512 = the old per-tile path); smaller = more context, slower prompts" -Advanced)
 [void](Add-Opt "Image tokens min / max" $imgMinBox -Advanced)
 [void](Add-Opt "" $imgMaxBox -Advanced)
-[void](Add-Opt "Session cache folder" $sessDirBox "empty = %USERPROFILE%\.inferzero\zero\sessions" -Advanced)
+[void](Add-Opt "Session cache folder" $sessDirBox "empty = %USERPROFILE%\.prometheus\zero\sessions" -Advanced)
 [void](Add-Opt "Prefix cache (GB on disk)" $prefixBox "system prompts per project" -Advanced)
 [void](Add-Opt "" $noPrefixChk -Advanced)
 [void](Add-Opt "" $noSwapChk -Advanced)
@@ -1267,9 +1267,9 @@ function Show-Detail {
   $L = New-Object System.Collections.Generic.List[string]
   $L.Add("$($m.name)")
   $L.Add(("file    $($m.file)  ({0:N1} GB)" -f ($m.bytes / 1e9)))
-  $L.Add("arch    $($m.arch)  -  " + $(if ($m.supported) { "supported by inferzero" } else { "NOT supported by inferzero" }))
+  $L.Add("arch    $($m.arch)  -  " + $(if ($m.supported) { "supported by prometheus" } else { "NOT supported by prometheus" }))
   if ($m.note) { $L.Add("note    $($m.note)") }
-  if ($m.supported -and $m.moe -and -not (Is-Package $m)) { $L.Add("package: More > Pack makes an inferzero package of it (then its original GGUF can be deleted)") }
+  if ($m.supported -and $m.moe -and -not (Is-Package $m)) { $L.Add("package: More > Pack makes a prometheus package of it (then its original GGUF can be deleted)") }
   $L.Add("id      $($m.alias)" + $(if ($m.short) { "   (shortcut: zero-pi $($m.short))" } else { "" }))
   $L.Add("variant $(if ($m.tags) { $m.tags } else { '-' })")
   if (Test-InklingArch $m.arch) { $L.Add("DSpark drafter: $(if ($m.dspark) { "$($m.dspark) (greedy answers: same output, faster)" } else { 'none found (dspark-*.gguf next to the model: unsloth/Inkling-2-Mini-GGUF)' })") }
@@ -1451,7 +1451,7 @@ $logIssue.Add_Click({
     }
     if ($env:USERNAME -and $env:USERNAME.Length -ge 3) { $t = [regex]::Replace($t, "(?i)[\\/]Users[\\/]" + [regex]::Escape($env:USERNAME) + "\b", "\Users\<user>") }
     # (a fence of four backticks: a log line with three does not end it)
-    [System.Windows.Forms.Clipboard]::SetText("Server log (inferzero, from zero-launcher):`n````````text`n$t`n````````")
+    [System.Windows.Forms.Clipboard]::SetText("Server log (prometheus, from zero-launcher):`n````````text`n$t`n````````")
     $msg.Text = "Log copied for an issue ($($all.Count) lines; your user folder replaced by %USERPROFILE%): paste it on GitHub."
   } catch { $msg.Text = "Could not copy the log: $($_.Exception.Message)" }
 })
@@ -1482,7 +1482,7 @@ function Show-NoExe {
     $script:askedSetup = $true
     $q = "bin\serverz.exe is missing, so no model can be listed or started.`n`n" +
       "Run setup.cmd now to build it? (It needs Visual Studio's C++ tools; the ready package from the GitHub releases page has the exes built.)"
-    if ([System.Windows.Forms.MessageBox]::Show($q, "inferzero", "YesNo") -eq "Yes") {
+    if ([System.Windows.Forms.MessageBox]::Show($q, "prometheus", "YesNo") -eq "Yes") {
       Start-Process -FilePath $setup -WorkingDirectory $root
       $msg.Text = "setup.cmd is running in its own window: press Refresh list (More) when it has finished."
     }
@@ -1601,7 +1601,7 @@ function Start-GpuBench {
   if ($script:benching) { Show-Bar "The GPU benchmark is running already." "info"; return }
   $q = "Measure this GPU's matrix engines (XMX), vector engines and memory against its figures on paper?`n`nAbout half a minute; the GPU is busy meanwhile."
   if ($script:running) { $q += "`n`nThe server is running ($($script:running)): its work would lower the numbers. Stop it first for clean ones." }
-  if ([System.Windows.Forms.MessageBox]::Show($q, "inferzero", "YesNo", "Question") -ne "Yes") { return }
+  if ([System.Windows.Forms.MessageBox]::Show($q, "prometheus", "YesNo", "Question") -ne "Yes") { return }
   $script:benching = $true
   $id = [guid]::NewGuid().ToString("N").Substring(0, 8)
   $out = Join-Path $env:TEMP "zero-gpubench-$id.out"; $err = Join-Path $env:TEMP "zero-gpubench-$id.err"
@@ -1621,7 +1621,7 @@ function Start-GpuBench {
         Start-Process $page
       } })
 }
-# ---- pack (zero-server pack): a MoE model as an inferzero package, then, if the user agrees, the original GGUF deleted
+# ---- pack (zero-server pack): a MoE model as a prometheus package, then, if the user agrees, the original GGUF deleted
 function Is-Package($m) {
   $pk = [IO.Path]::GetFullPath((Join-Path $stateDir "zero\models")) + "\"
   return $m.path -and [IO.Path]::GetFullPath($m.path).StartsWith($pk, [StringComparison]::OrdinalIgnoreCase)
@@ -1629,13 +1629,13 @@ function Is-Package($m) {
 function Start-Pack {
   if ($grid.SelectedRows.Count -eq 0) { $msg.Text = "Select a MoE model first."; return }
   $m = $grid.SelectedRows[0].Tag
-  if (-not $m.supported) { Show-Bar "This model cannot be packed: inferzero cannot load it." "warn"; return }
+  if (-not $m.supported) { Show-Bar "This model cannot be packed: prometheus cannot load it." "warn"; return }
   if (-not $m.moe) { Show-Bar "Packages are for MoE models (35B-A3B, Flash Next, Gemma 4 26B): $($m.file) is a dense model." "warn"; return }
   if (Is-Package $m) { Show-Bar "$($m.file) is a package already." "info"; return }
   if ($script:packing) { Show-Bar "A model is being packed already." "info"; return }
-  $q = ("Pack $($m.file) ({0:N1} GB) as an inferzero package?`n`nIt reads the whole model once (a few minutes; Flash Next about 10) and writes a package of about the same size to {1}.`n`n" +
-        "The package can be used by inferzero only: llama.cpp, LM Studio and other programs cannot read it. Afterwards you can delete the original GGUF to free its space.") -f ($m.bytes / 1e9), (Join-Path $stateDir "zero\models")
-  if ([System.Windows.Forms.MessageBox]::Show($q, "inferzero", "YesNo", "Question") -ne "Yes") { return }
+  $q = ("Pack $($m.file) ({0:N1} GB) as a prometheus package?`n`nIt reads the whole model once (a few minutes; Flash Next about 10) and writes a package of about the same size to {1}.`n`n" +
+        "The package can be used by prometheus only: llama.cpp, LM Studio and other programs cannot read it. Afterwards you can delete the original GGUF to free its space.") -f ($m.bytes / 1e9), (Join-Path $stateDir "zero\models")
+  if ([System.Windows.Forms.MessageBox]::Show($q, "prometheus", "YesNo", "Question") -ne "Yes") { return }
   $script:packing = $true
   $script:packSrc = $m.path
   $script:packFile = $m.file
@@ -1651,9 +1651,9 @@ function Start-Pack {
     }
     # (the model list is read again after this question: a list being read is a serverz process, and remove-original
     #  refuses while a serverz it cannot ask runs)
-    $q2 = ("The package of $($script:packFile) is ready, and inferzero now runs the model from it.`n`n" +
-           "Delete the original GGUF ({0:N1} GB) to free its space?`n`n{1}`n`nWarning: the original GGUF is deleted for good. The package works in inferzero only; to use this model in another program you would download it again.") -f ($script:packBytes / 1e9), $script:packSrc
-    if ([System.Windows.Forms.MessageBox]::Show($q2, "inferzero", "YesNo", "Warning") -ne "Yes") {
+    $q2 = ("The package of $($script:packFile) is ready, and prometheus now runs the model from it.`n`n" +
+           "Delete the original GGUF ({0:N1} GB) to free its space?`n`n{1}`n`nWarning: the original GGUF is deleted for good. The package works in prometheus only; to use this model in another program you would download it again.") -f ($script:packBytes / 1e9), $script:packSrc
+    if ([System.Windows.Forms.MessageBox]::Show($q2, "prometheus", "YesNo", "Warning") -ne "Yes") {
       # (the original is no longer listed once it has a package: the command, not the menu, deletes it later)
       Show-Bar "Packed $($script:packFile). The original GGUF is kept; to delete it later: zero-server remove-original -Model `"$($script:packSrc)`"" "info"
       Start-List
@@ -1689,7 +1689,7 @@ function Get-StartArgs([switch]$Speech) {
   } else {
     if ($grid.SelectedRows.Count -eq 0) { return $null }
     $m = $grid.SelectedRows[0].Tag
-    if (-not $m.supported) { Show-Bar $(if ($m.note) { "$($m.file): $($m.note)" } else { "inferzero does not support this model yet (architecture $($m.arch))." }) "warn"; return $null }
+    if (-not $m.supported) { Show-Bar $(if ($m.note) { "$($m.file): $($m.note)" } else { "prometheus does not support this model yet (architecture $($m.arch))." }) "warn"; return $null }
   }
   $a = @("start", "-Model", $m.alias)
   # (the file's Drafting and Images: the row Resolve-Entry picked, and when that row has images or another drafter
@@ -1828,7 +1828,7 @@ function Copy-StartCommand {
   $msg.Text = "Start command copied to the clipboard."
 }
 
-# ---- presets: %USERPROFILE%\.inferzero\presets\<name>.json in zero-server's option names ({"Model": "35b", "Ctx":
+# ---- presets: %USERPROFILE%\.prometheus\presets\<name>.json in zero-server's option names ({"Model": "35b", "Ctx":
 # "65536", "Npu": "on", "NoMtp": true}), so zero-server start -Preset <name> starts the same
 $paramToField = [ordered]@{ Ctx = "ctx"; Chunk = "chunk"; MtpDrafts = "drafts"; ThinkBudget = "think"; ImageMinTokens = "img_min"
   ImageMaxTokens = "img_max"; BudgetGb = "budget"; SessionCacheGb = "prompt_cache"; SessionDir = "prompt_cache_dir"
@@ -1954,7 +1954,7 @@ $presetSave.Add_Click({
     if ($script:over.ContainsKey("port")) { $o["Port"] = [int]$portBox.Value }
     $pp = Join-Path $presetDir "$name.json"
     if ((Test-Path -LiteralPath $pp) -and $name -ne $script:presetName) {
-      if ([System.Windows.Forms.MessageBox]::Show("A preset '$name' exists. Replace it?", "inferzero", "YesNo") -ne "Yes") { return }
+      if ([System.Windows.Forms.MessageBox]::Show("A preset '$name' exists. Replace it?", "prometheus", "YesNo") -ne "Yes") { return }
     }
     New-Item -ItemType Directory -Force $presetDir | Out-Null
     [IO.File]::WriteAllText($pp, (ConvertTo-Json -InputObject $o -Depth 4))
@@ -1965,7 +1965,7 @@ $presetSave.Add_Click({
 $presetDel.Add_Click({
     if ($presetBox.SelectedIndex -le 1) { return }
     $name = [string]$presetBox.SelectedItem
-    if ([System.Windows.Forms.MessageBox]::Show("Delete the preset '$name'? (Only its settings file; the model stays.)", "inferzero", "YesNo") -ne "Yes") { return }
+    if ([System.Windows.Forms.MessageBox]::Show("Delete the preset '$name'? (Only its settings file; the model stays.)", "prometheus", "YesNo") -ne "Yes") { return }
     Remove-Item -LiteralPath (Join-Path $presetDir "$name.json") -ErrorAction SilentlyContinue
     $script:presetName = ""
     Load-PresetList
@@ -2033,7 +2033,7 @@ function Check-Update([switch]$Manual) {
   }
 }
 function Show-UpdateBar {
-  Show-Bar "A newer inferzero package is out: $($script:upd.latest). Unpack it into a new folder; your chats, settings and models stay where they are (what changed: the release notes)." "info" `
+  Show-Bar "A newer prometheus package is out: $($script:upd.latest). Unpack it into a new folder; your chats, settings and models stay where they are (what changed: the release notes)." "info" `
     -ActionText "Download page" -Action { Start-Process $script:upd.url }
 }
 
@@ -2055,7 +2055,7 @@ function Show-TextDialog([string]$title, [string]$text) {
 }
 function Run-Doctor {
   $msg.Text = "Checking this PC (zero-server doctor)..."
-  Start-Job2 @("doctor", "-Port", [int]$portBox.Value) { param($code, $text) $msg.Text = "Doctor report ready."; Show-TextDialog "inferzero doctor" ($text.Trim() -replace "(?<!`r)`n", "`r`n") }
+  Start-Job2 @("doctor", "-Port", [int]$portBox.Value) { param($code, $text) $msg.Text = "Doctor report ready."; Show-TextDialog "prometheus doctor" ($text.Trim() -replace "(?<!`r)`n", "`r`n") }
 }
 
 # ---- meeting recording (zero-server record / record-stop; only with bin\zero_recorder.exe): App = the meeting app whose
@@ -2089,9 +2089,9 @@ function New-ArcIcon([bool]$on) {
 $iconOn = New-ArcIcon $true; $iconOff = New-ArcIcon $false
 $form.Icon = $iconOff
 $tray = New-Object System.Windows.Forms.NotifyIcon
-$tray.Icon = $iconOff; $tray.Text = "inferzero"; $tray.Visible = -not $SelfTest
+$tray.Icon = $iconOff; $tray.Text = "prometheus"; $tray.Visible = -not $SelfTest
 $trayMenu = New-Object System.Windows.Forms.ContextMenuStrip; $trayMenu.Font = $form.Font
-$trayState = New-Object System.Windows.Forms.ToolStripMenuItem("inferzero"); $trayState.Enabled = $false
+$trayState = New-Object System.Windows.Forms.ToolStripMenuItem("prometheus"); $trayState.Enabled = $false
 $trayShow = New-Object System.Windows.Forms.ToolStripMenuItem("Show the window")
 $trayStart = New-Object System.Windows.Forms.ToolStripMenuItem("Start the default model")
 $trayStop = New-Object System.Windows.Forms.ToolStripMenuItem("Stop the server")
@@ -2120,7 +2120,7 @@ function Update-Tray($id, $busy) {
   $script:trayWas = $key
   $tray.Icon = if ($id) { $iconOn } else { $iconOff }
   $form.Icon = $tray.Icon
-  $t = if ($id) { "inferzero: $id" } elseif ($busy) { "inferzero: loading..." } else { "inferzero: off" }
+  $t = if ($id) { "prometheus: $id" } elseif ($busy) { "prometheus: loading..." } else { "prometheus: off" }
   $tray.Text = $t.Substring(0, [math]::Min(63, $t.Length))
   $trayState.Text = $t
   $trayStop.Enabled = [bool]$id -and -not $busy
@@ -2135,7 +2135,7 @@ $script:trayHint = $false
 $form.Add_Resize({
     if ($form.WindowState -eq "Minimized" -and $tray.Visible) {
       $form.Hide()
-      if (-not $script:trayHint) { $script:trayHint = $true; $tray.ShowBalloonTip(3000, "inferzero", "The launcher is in the tray; the server keeps running.", "Info") }
+      if (-not $script:trayHint) { $script:trayHint = $true; $tray.ShowBalloonTip(3000, "prometheus", "The launcher is in the tray; the server keeps running.", "Info") }
     }
   })
 
@@ -2197,7 +2197,7 @@ function Edit-ModelDirs {
 [void](Add-Item $more "Set as default (model and options)" { Set-AsDefault })
 [void](Add-Item $more "Reset options" { Reset-Options })
 [void](Add-Item $more "Refresh the model list" { Start-List })
-[void](Add-Item $more "Pack the selected MoE model (inferzero only; the original can then go)..." { Start-Pack })
+[void](Add-Item $more "Pack the selected MoE model (prometheus only; the original can then go)..." { Start-Pack })
 Add-Sep $more
 if ($hasRec) {
   [void](Add-Item $more "Record a meeting..." { Start-Record })
@@ -2222,7 +2222,7 @@ $webBtn.Add_Click({ Start-Process "$(Base)/" })
 $grid.Add_CellDoubleClick({ param($s, $e) if ($e.RowIndex -ge 0) { Start-Selected } })
 $grid.Add_SelectionChanged({ if ($script:listing) { return }; Apply-Auto; Refresh-Model; Show-Detail; Fill-Defaults; $startBtn.Enabled = -not ($script:actProc -and -not $script:actProc.HasExited) -and $grid.SelectedRows.Count -gt 0 })
 $stopBtn.Add_Click({
-    if ([System.Windows.Forms.MessageBox]::Show("Stop the server ($($script:running))? Its GPU memory is freed.", "inferzero", "YesNo") -eq "Yes") {
+    if ([System.Windows.Forms.MessageBox]::Show("Stop the server ($($script:running))? Its GPU memory is freed.", "prometheus", "YesNo") -eq "Yes") {
       $msg.Text = "Stopping the server..."
       Start-Action @("stop")
     }
@@ -2307,7 +2307,7 @@ function Show-ActionFailed([int]$code) {
     default { $(if ($first) { "$first".Trim() } else { "Failed (exit code $code)." }) }
   }
   Show-Bar $what "error" -Details $details -ActionText "Show log" -Action { Select-Tab "Log" }
-  if ($form.Visible -eq $false -and $tray.Visible) { $tray.ShowBalloonTip(5000, "inferzero", $what, "Error") }
+  if ($form.Visible -eq $false -and $tray.Visible) { $tray.ShowBalloonTip(5000, "prometheus", $what, "Error") }
 }
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 500
@@ -2334,7 +2334,7 @@ $timer.Add_Tick({
           $script:sync.poke = $true
           if ($code -ne 0) { Show-ActionFailed $code }
           elseif ($what -eq "start") {
-            if ($form.Visible -eq $false -and $tray.Visible) { $tray.ShowBalloonTip(3000, "inferzero", "Ready: $last", "Info") }
+            if ($form.Visible -eq $false -and $tray.Visible) { $tray.ShowBalloonTip(3000, "prometheus", "Ready: $last", "Info") }
             $msg.Text = "Ready. " + $(if ($apiOnlyChk.Checked) { "API only: " } else { "Chat: $(Base)/ (Open web UI).  API: " }) + "$(Base)/v1"
             # (API only: the server has no web UI to open)
             if (($openWebChk.Checked -or $script:openWeb) -and -not $apiOnlyChk.Checked) {

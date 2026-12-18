@@ -12,7 +12,7 @@ static int hc_upmix_env() {
     if (!s) return -1;
     const int v = atoi(s);
     if (v == 0 || v == 1 || v == 8 || v == 16 || v == 32) return v;
-    zlog::eprintf("inferzero: ARC_HC_UPMIX=%s not supported (0, 1, 8, 16 or 32): the default\n", s);
+    zlog::eprintf("prometheus: ARC_HC_UPMIX=%s not supported (0, 1, 8, 16 or 32): the default\n", s);
     return -1;
   }();
   return e;
@@ -64,7 +64,7 @@ cl_kernel hc_upmix_kernel(const GpuWeight& up, const HcUpmixPlan& p) {
   try {
     return kernel("hcx", defs, "hc_upmix");
   } catch (const std::exception& e) {
-    zlog::eprintf("inferzero: hc_upmix does not build (%s): the mixers' separate launches kept (please report)\n",
+    zlog::eprintf("prometheus: hc_upmix does not build (%s): the mixers' separate launches kept (please report)\n",
                   e.what());
     return nullptr;
   }
@@ -117,7 +117,7 @@ void hc_upmix_first_use(int key, int Mp, int act32, const Old& run_old) {
   const auto b = results();
   const bool same = a == b;
   hc_upmix_state_[key] = same ? 1 : -1;
-  zlog::eprintf("inferzero: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows%s): "
+  zlog::eprintf("prometheus: HC mixers' up projection and mean in one launch (ARC_HC_UPMIX, %d tokens, %s, %s rows%s): "
                 "%s\n",
                 key % 256 / 4, key & 1 ? "XMX" : "DP4a", key & 2 ? "Q8S" : "Q8_0",
                 key >= 256 ? ", from the streams" : "",

@@ -18,7 +18,7 @@ if (-not $Model) {
   $Model = (Get-ChildItem "$env:USERPROFILE\.cache\huggingface\hub\models--ISTA-DASLab--Qwen3.8-27B-GSQ-RCO-GGUF\snapshots\*\Qwen3.8-27B-GSQ-RCO-IQ3_S*.gguf" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
   if (-not $Model) { throw "no -Model given and the 27B GSQ-RCO IQ3_S is not in the Hugging Face cache" }
 }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "inferzero-gemv-iq3p"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "prometheus-gemv-iq3p"
 New-Item -ItemType Directory $tmp -Force | Out-Null
 $kfile = Join-Path $tmp "decode_iq3p.cl"
 # (the prototype appended to decode.cl: it uses its helpers, the codebook defines and HEAD_OUT)

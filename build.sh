@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds inferzero's Linux programs into bin/ with g++ (docs/linux-port.md): the CLI (runz), the headless server
+# Builds prometheus's Linux programs into bin/ with g++ (docs/linux-port.md): the CLI (runz), the headless server
 # (serverz), the multi-GPU link probe (mgpu_probe), the f32 CPU reference the KL checks compare with (ref_forward:
 # bench/website_bench.sh, runz --kl-ref), the GPU's peak rates (gpu_bench), its read rate (membw_probe) and its name,
 # driver and EUs (clinfo; both for bench/gemv_probe.sh). The Windows build is build.ps1; the
@@ -38,10 +38,10 @@ mkdir -p bin
 # (-rdynamic: the crash report's function names; -include: the CPU check and the log, as build.ps1's /FI)
 # (the CPU: AVX2 / FMA / F16C as the release packages; a CPU without them (Ivy Bridge, an older Xeon with an A770)
 #  gets -march=native, so the programs use what it has and src/cpu_check.h checks just that; ThatGuy-Bob, issue
-#  #50. INFERZERO_MARCH=<arch> sets it, e.g. INFERZERO_MARCH=ivybridge for another machine)
+#  #50. PROMETHEUS_MARCH=<arch> sets it, e.g. PROMETHEUS_MARCH=ivybridge for another machine)
 ARCH=(-mavx2 -mfma -mf16c)
-if [ -n "${INFERZERO_MARCH:-}" ]; then
-  ARCH=(-march="$INFERZERO_MARCH")
+if [ -n "${PROMETHEUS_MARCH:-}" ]; then
+  ARCH=(-march="$PROMETHEUS_MARCH")
 elif [ -r /proc/cpuinfo ] && ! { grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo; }; then
   ARCH=(-march=native)
   echo "build.sh: this CPU has no AVX2 / FMA: built for it alone (-march=native), not for other machines"

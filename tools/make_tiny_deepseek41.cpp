@@ -418,7 +418,7 @@ int main(int argc, char** argv) {
     typedef std::vector<uint64_t> S;
 
     w.str("general.architecture", ARCH);
-    w.str("general.name", "DeepSeek-V4.1-Flash tiny (random weights, inferzero test)");
+    w.str("general.name", "DeepSeek-V4.1-Flash tiny (random weights, prometheus test)");
     w.u32("general.alignment", 32);
     w.u32(p + "block_count", NL);
     w.u32(p + "context_length", 4096);

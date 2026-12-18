@@ -22,7 +22,7 @@ static void same(const std::string& got, const fs::path& want, const std::string
 
 int main() {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-  const fs::path root = fs::temp_directory_path() / ("inferzero-test-find-dir-" + std::to_string(stamp));
+  const fs::path root = fs::temp_directory_path() / ("prometheus-test-find-dir-" + std::to_string(stamp));
   const fs::path pkg = root / "pkg", bin = pkg / "bin", cwd = root / "elsewhere", flat = root / "flat";
   fs::create_directories(bin);
   fs::create_directories(pkg / "zero" / "kernels");

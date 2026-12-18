@@ -1,5 +1,5 @@
 // Minimal OpenCL 3.0 declarations + dynamic loader for OpenCL.dll.
-// Only what inferzero needs; avoids depending on the Khronos SDK.
+// Only what prometheus needs; avoids depending on the Khronos SDK.
 #pragma once
 #include <cstdint>
 #include <cstddef>

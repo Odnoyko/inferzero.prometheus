@@ -1,7 +1,7 @@
 # The watchdog for GPU test runs (docs/gpu-failsafe.md 5; 2026-11-23, after a hung test kernel froze the development
 # laptop's screen twice). Every GPU test on the laptop runs through it:
 #   powershell -File bench\gpu_guard.ps1 -TimeoutS 60 -- .\bin\attn_bench.exe --edge
-# 1. Refuses to start while the GPU hang marker (%USERPROFILE%\.inferzero\gpu_hang.txt) is from this start of the
+# 1. Refuses to start while the GPU hang marker (%USERPROFILE%\.prometheus\gpu_hang.txt) is from this start of the
 #    computer, or while another GPU job runs (runz, serverz, attn_bench, xw_peak, gpu_bench, ref_forward, or a live
 #    gpu_guard's lock file; a lock whose process is gone is removed).
 # 2. Keeps the computer and the screen awake for the run (a request of this process, no settings changed; released at
@@ -38,7 +38,7 @@ Add-Type -Namespace GpuGuard -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern ulong GetTickCount64();
 '@
 
-$dataDir = if ($env:ARC_DATA_DIR) { $env:ARC_DATA_DIR } else { Join-Path $env:USERPROFILE ".inferzero" }
+$dataDir = if ($env:ARC_DATA_DIR) { $env:ARC_DATA_DIR } else { Join-Path $env:USERPROFILE ".prometheus" }
 New-Item -ItemType Directory -Force $dataDir | Out-Null
 $marker = Join-Path $dataDir "gpu_hang.txt"
 $lock = Join-Path $dataDir "gpu_guard.lock"

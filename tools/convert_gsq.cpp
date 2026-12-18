@@ -1,5 +1,5 @@
 // Converts the ISTA-DASLab GSQ checkpoint of Qwen3.6-35B-A3B (compressed-tensors "pack-quantized": 2-bit routed
-// experts, int8 attention / DeltaNet / shared experts / lm_head) into a GGUF for inferzero (arch "qwen35moe").
+// experts, int8 attention / DeltaNet / shared experts / lm_head) into a GGUF for prometheus (arch "qwen35moe").
 // The C++ port of tools/convert_gsq.py (removed since): the same GGUF byte for byte, with no Python
 // (setup -Models 35b-gsq).
 //
@@ -396,7 +396,7 @@ inline int convert(const std::string& snapshot, const std::string& out_path, con
 
   // ---- metadata
   std::vector<Kv> kv = {kv_str("general.architecture", "qwen35moe"),
-                        kv_str("general.name", "Qwen3.6-35B-A3B GSQ 2-bit (ISTA-DASLab), inferzero"),
+                        kv_str("general.name", "Qwen3.6-35B-A3B GSQ 2-bit (ISTA-DASLab), prometheus"),
                         kv_str("inferzero.expert_format", "gsq2-v1")};
   const std::string a = "qwen35moe.";
   for (Kv& e : std::vector<Kv>{

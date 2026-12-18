@@ -42,7 +42,7 @@
 #            with the NPU computing part of the chunk (--npu on: the 27B, Meteor Lake's NPU): its own hash; "taken" when
 #            the engine says the NPU ran (a machine without the NPU: NOT TAKEN, the row proves nothing)
 # -Tiny: also the tiny models of tools/make_tiny_deepseek41.cpp and make_tiny_inkling2.cpp (design 6.0a point 3: golden
-#   rows on the laptop for models it lacks), made into %TEMP%\inferzero-golden-tiny (again when the generator's exe is
+#   rows on the laptop for models it lacks), made into %TEMP%\prometheus-golden-tiny (again when the generator's exe is
 #   newer): DeepSeek-V4.1 as made and with Unsloth's types (--unsloth), Inkling 2 as made and with ggml-org's
 #   (--ggml-org). Their kinds: base (a fixed 100-token id prompt in chunks of 32, their vocabulary has no text), short
 #   and fusion. Needs bin\make_tiny_deepseek41.exe and bin\make_tiny_inkling2.exe (.\build.ps1 tools\make_tiny_*.cpp).
@@ -54,7 +54,7 @@
 # a limit not known, a split that may not fit) is a SKIP row with its reason in the note: it is not silently absent.
 # Every GPU run goes through bench\gpu_guard.ps1. The driver version and the commit are recorded: a baseline holds
 # only for the build and driver it was made with. The runs see the defaults plus their own switch: the shell's ARC_*,
-# INFERZERO_* and ZE_* variables are cleared for them (but ARC_DATA_DIR and ZE_AFFINITY_MASK) and put back after,
+# PROMETHEUS_* and ZE_* variables are cleared for them (but ARC_DATA_DIR and ZE_AFFINITY_MASK) and put back after,
 # their names in results.tsv's header. Windows PowerShell 5.1 and 7.
 # -Set NAME=VALUE[,NAME=VALUE]: switches set for every run after that clearing, written in the header ("set for the
 #   runs"). For a path that must give the same hashes as the defaults, such as the shared GEMM layer
@@ -104,7 +104,7 @@ if ($Models.Count -eq 0) {
 }
 # -Tiny: the tiny models, made once (again when the generator is newer than the file); no GPU
 if ($Tiny) {
-  $tdir = Join-Path $env:TEMP "inferzero-golden-tiny"
+  $tdir = Join-Path $env:TEMP "prometheus-golden-tiny"
   New-Item -ItemType Directory -Force $tdir | Out-Null
   foreach ($t in @(@("make_tiny_deepseek41", "tiny-deepseek41.gguf", @()), @("make_tiny_deepseek41", "tiny-deepseek41-unsloth.gguf", @("--unsloth")),
                    @("make_tiny_inkling2", "tiny-inkling2.gguf", @()), @("make_tiny_inkling2", "tiny-inkling2-ggml-org.gguf", @("--ggml-org")))) {
@@ -257,7 +257,7 @@ if ($List) {
   return
 }
 if (-not (Test-Path $runz)) { throw "bin\runz.exe not found: build it first (.\build.ps1 zero\runz.cpp zero\serverz.cpp)" }
-if (-not $Out) { $Out = Join-Path $env:TEMP ("inferzero-golden\" + (Get-Date -Format "yyyyMMdd-HHmmss")) }
+if (-not $Out) { $Out = Join-Path $env:TEMP ("prometheus-golden\" + (Get-Date -Format "yyyyMMdd-HHmmss")) }
 New-Item -ItemType Directory -Force $Out | Out-Null
 # (a full path once: [IO.File] resolves a relative one against the process's folder, not PowerShell's)
 $Out = (Resolve-Path -LiteralPath $Out).Path
@@ -378,12 +378,12 @@ function Resolve-Depth([string]$m, [hashtable]$r) {
   return [int]$L
 }
 
-# (every run sees the defaults plus its own switch only: the ARC_* / INFERZERO_* / ZE_* variables of the caller's
+# (every run sees the defaults plus its own switch only: the ARC_* / PROMETHEUS_* / ZE_* variables of the caller's
 #  shell are saved, cleared for the runs and put back at the end, so a golden "base" can't be a non-default path.
 #  Kept: ARC_DATA_DIR, where gpu_guard and the engine find the GPU hang marker, and ZE_AFFINITY_MASK, the GPU chosen)
 $keep = @("ARC_DATA_DIR", "ZE_AFFINITY_MASK")
 $saved = @{}
-foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|INFERZERO_|ZE_)" })) {
+foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|PROMETHEUS_|ZE_)" })) {
   if ($keep -contains $v.Name) { continue }
   $saved[$v.Name] = $v.Value
   Remove-Item "Env:$($v.Name)"

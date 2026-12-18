@@ -250,7 +250,7 @@ struct Access {
   static std::string login_page() {
     return R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>inferzero: sign in</title>
+<title>prometheus: sign in</title>
 <style>
 :root { --bg: #f0f2f5; --card: #fff; --text: #111b21; --muted: #667781; --accent: #00a884; --line: #e9edef; --bad: #d0453f; }
 @media (prefers-color-scheme: dark) { :root { --bg: #0b141a; --card: #202c33; --text: #e9edef; --muted: #8696a0; --line: #2a3942; --bad: #f15c6d; } }
@@ -271,7 +271,7 @@ button:hover { filter: brightness(1.06); } button:active { transform: scale(.98)
 .err { color: var(--bad); font-size: 13px; min-height: 18px; margin-top: 10px; }
 .shake { animation: shake .3s; }
 </style></head><body>
-<form id="f"><h1>inferzero</h1><p>This server is private. Enter its password to continue.</p>
+<form id="f"><h1>prometheus</h1><p>This server is private. Enter its password to continue.</p>
 <input id="pw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" autofocus required>
 <button id="go" type="submit">Sign in</button><div class="err" id="err" role="alert"></div></form>
 <script>
@@ -532,13 +532,13 @@ f.addEventListener("submit", async (e) => {
   void proxy_refused_line(const HttpRequest& rq) {
     if (proxy_said_.exchange(true)) return;
     if (!rq.local_peer)
-      LOG_WRN("inferzero-server: a request with proxy headers (X-Forwarded-For, Forwarded, ...) from another machine "
+      LOG_WRN("prometheus-server: a request with proxy headers (X-Forwarded-For, Forwarded, ...) from another machine "
               "refused; --trust-local-proxy covers a proxy on this machine only (later ones not logged)\n");
     else if (trust_local_proxy.load())
-      LOG_WRN("inferzero-server: a request with proxy headers refused: --trust-local-proxy does not apply while remote "
+      LOG_WRN("prometheus-server: a request with proxy headers refused: --trust-local-proxy does not apply while remote "
               "access is on (Settings > Remote access; later ones not logged)\n");
     else
-      LOG_WRN("inferzero-server: a request with proxy headers (X-Forwarded-For, Forwarded, ...) refused; a proxy on "
+      LOG_WRN("prometheus-server: a request with proxy headers (X-Forwarded-For, Forwarded, ...) refused; a proxy on "
               "this machine, such as llama-swap, needs serverz --trust-local-proxy (later ones not logged)\n");
   }
   // Before the body is read (HttpServer::head_gate): a remote request without a session may only fetch a page (the

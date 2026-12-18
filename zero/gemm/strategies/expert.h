@@ -46,9 +46,9 @@ const gemm::MoePlan& moe_plan() const {
     std::call_once(said, [&] {
       static const bool plan_on = getenv("ARC_GEMM_PLAN") && atoi(getenv("ARC_GEMM_PLAN")) != 0;
       if (!env.plan.empty())
-        zlog::eprintf("inferzero: ARC_MOE_PLAN=%s%s%s\n", env.plan.c_str(), notes.empty() ? "" : ": ", notes.c_str());
-      if (env.dn_qin >= 0) zlog::eprintf("inferzero: ARC_MOE_DN_QIN is an alias of ARC_MOE_PLAN's key qin=\n");
-      if (plan_on) zlog::eprintf("inferzero: MoE plan: %s\n", gemm::moe_plan_text(moe_plan_).c_str());
+        zlog::eprintf("prometheus: ARC_MOE_PLAN=%s%s%s\n", env.plan.c_str(), notes.empty() ? "" : ": ", notes.c_str());
+      if (env.dn_qin >= 0) zlog::eprintf("prometheus: ARC_MOE_DN_QIN is an alias of ARC_MOE_PLAN's key qin=\n");
+      if (plan_on) zlog::eprintf("prometheus: MoE plan: %s\n", gemm::moe_plan_text(moe_plan_).c_str());
     });
   });
   return moe_plan_;
@@ -61,7 +61,7 @@ void moe_plan_skip(const std::string& what) const {
   std::lock_guard<std::mutex> lock(mu);
   if (std::find(said.begin(), said.end(), what) != said.end()) return;
   said.push_back(what);
-  zlog::eprintf("inferzero: MoE plan: %s\n", what.c_str());
+  zlog::eprintf("prometheus: MoE plan: %s\n", what.c_str());
 }
 // The plan of a MoE layer's experts over a chunk of T rows: today's rules, in today's order, with the lines they said
 gemm::Plan plan_experts(const Layer& L, int T) {
@@ -86,7 +86,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
     if (!getenv("ARC_MOE_TM_SMALL")) return -1;
     const int v = atoi(getenv("ARC_MOE_TM_SMALL"));
     if (v == 0 || v == 1 || v == 2 || v == 4 || v == 8 || v == 16) return v;
-    zlog::eprintf("inferzero: ARC_MOE_TM_SMALL=%d ignored (0, 1, 2, 4, 8 or 16)\n", v);
+    zlog::eprintf("prometheus: ARC_MOE_TM_SMALL=%d ignored (0, 1, 2, 4, 8 or 16)\n", v);
     return -1;
   }();
   const int tm_dec = tm_small < 0 ? (T <= 2 ? 2 : T <= 4 ? 4 : 8) : tm_small > 0 ? tm_small : tm_std;
@@ -238,7 +238,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
       return L.ex_type[i] == GGML_NVFP4 && xc_ && !nv_fold ? "Q8_16" : is_per32_type(L.ex_type[i]) ? "Q8_0" : "W8";
     };
     const bool dn_ok = ink_gemm_part_ok(L, 2) && Fp % 256 == 0;  // (ARC_INK_DOWN_RG's layers: its own line below)
-    zlog::eprintf("inferzero: ARC_INK_MOE_GEMM: layer %d, experts gate %s / up %s / down %s: gate / up %s%s, down %s%s\n",
+    zlog::eprintf("prometheus: ARC_INK_MOE_GEMM: layer %d, experts gate %s / up %s / down %s: gate / up %s%s, down %s%s\n",
                   L.il, ggml_type_name(L.ex_type[0]), ggml_type_name(L.ex_type[1]), ggml_type_name(L.ex_type[2]),
                   ink_g ? "decode + GEMM " : !(ink_gemm_part_ok(L, 0) && ink_gemm_part_ok(L, 1))
                                                  ? "per tile (a type decode_w8 / the GEMM do not take)"
@@ -246,7 +246,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                   ink_g ? form(0) : "", ink_g && dn_ok ? "decode + GEMM " : "as before", ink_g && dn_ok ? form(2) : "");
   }
   if (ink_g && !ink_gemm_said_ && (ink_gemm_said_ = true))
-    zlog::eprintf("inferzero: Inkling 2: the prompt's experts (gate / up and down) through decode + the int8 GEMM in the layers "
+    zlog::eprintf("prometheus: Inkling 2: the prompt's experts (gate / up and down) through decode + the int8 GEMM in the layers "
                   "whose types take it, chunks of more than %d rows (%s; W8 area of %d experts)\n",
                   ink_gemm_min,
                   ink_moe_gemm_env() == 1 ? "ARC_INK_MOE_GEMM=1" : (std::string(ink_kind()) + "; ARC_INK_MOE_GEMM=0 off").c_str(),
@@ -274,7 +274,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
                           ((ink_down_env == 1 || (ink_down_env < 0 && ink_alch())) &&
                            (zrt::integrated() || !xmx_ || L.ex_type[2] == GGML_NVFP4)));
   if (down_tile && !ink_down_tile_said_ && (ink_down_tile_said_ = true))
-    zlog::eprintf("inferzero: Inkling 2: the prompt's expert down projection per tile, not moe_rg (%s)\n",
+    zlog::eprintf("prometheus: Inkling 2: the prompt's expert down projection per tile, not moe_rg (%s)\n",
                   ink_down_env == 1 ? "ARC_INK_DOWN_TILE=1: an integrated GPU, XMX off or NVFP4 experts"
                   : ink_alch()      ? "Alchemist, as =1: XMX off or NVFP4 experts; ARC_INK_DOWN_TILE=0 off"
                                     : "an integrated GPU; ARC_INK_DOWN_TILE=0 off");
@@ -288,7 +288,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   const bool ink_rgd = ink_down_rg_on() && ink_g && T >= rg_min && F % 64 == 0 && L.ex_type[2] != GGML_NVFP4 &&
                        moe_rg_type(L.ex_type[2]) && rgx_part(L, 2);
   if (ink_rgd && !ink_down_rg_said_ && (ink_down_rg_said_ = true))
-    zlog::eprintf("inferzero: Inkling 2: the prompt's expert down projection through moe_rg on XMX in tiles of %d, "
+    zlog::eprintf("prometheus: Inkling 2: the prompt's expert down projection through moe_rg on XMX in tiles of %d, "
                   "gate / up through decode + GEMM (ARC_INK_DOWN_RG=1; not the layers whose down is NVFP4)\n",
                   moe_rg_tm_want());
   const bool ink_dn = ink_g && !ink_rgd && ink_gemm_part_ok(L, 2) && Fp % 256 == 0;
@@ -321,7 +321,7 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   static const int gu_mc_env = getenv("ARC_MOE_GU_MC") ? gu_mc_pow2(atoi(getenv("ARC_MOE_GU_MC"))) : 0;
   x.gu_mc = gu_mc_env;
   if (x.gu2 && !gu2_said_ && (gu2_said_ = true))
-    zlog::eprintf("inferzero: MoE experts per tile in passes over K, gate then up (%s:%s)\n",
+    zlog::eprintf("prometheus: MoE experts per tile in passes over K, gate then up (%s:%s)\n",
                   gu2_env == 1  ? "ARC_MOE_GU2=1, every chunk"
                   : ink_alch()  ? "up to 8 rows, Alchemist, Inkling; ARC_MOE_GU2=0 off"
                                 : "up to 8 rows on an integrated GPU; ARC_MOE_GU2=0 off",
@@ -456,9 +456,9 @@ gemm::Plan plan_experts(const Layer& L, int T) {
   if (!nv16_said_ && (L.ex_type[0] == GGML_NVFP4 || L.ex_type[2] == GGML_NVFP4) && (nv16_said_ = true) &&
       first_for_device("nvfp4_per16")) {
     if (nv_fold)
-      zlog::eprintf("inferzero: NVFP4 experts: the two scales folded per 32 everywhere (ARC_NVFP4_FOLD=1)\n");
+      zlog::eprintf("prometheus: NVFP4 experts: the two scales folded per 32 everywhere (ARC_NVFP4_FOLD=1)\n");
     else
-      zlog::eprintf("inferzero: NVFP4 experts: exact per 16 in the per-tile kernels (generation, chunks under %d tokens, "
+      zlog::eprintf("prometheus: NVFP4 experts: exact per 16 in the per-tile kernels (generation, chunks under %d tokens, "
                     "Inkling's prompt down projection per tile) and through ARC_INK_MOE_GEMM's GEMM; folded per 32 where "
                     "a chunk takes moe_rg or the standard decode + GEMM (ARC_NVFP4_FOLD=1: folded everywhere)\n", rg_min);
   }
@@ -533,7 +533,7 @@ void mm_expert_small_gu(const Layer& L, const gemm::ExpertParams& x, int T, int 
   static const bool plan_on = getenv("ARC_GEMM_PLAN") && atoi(getenv("ARC_GEMM_PLAN")) != 0;
   static bool gopts_said = false;
   if (plan_on && x.gu2 && tm > 1 && !gopts_said && (gopts_said = true))
-    zlog::eprintf("inferzero: ARC_MOE_GU2: moe_gateup_q built with %s\n", gopts.c_str());
+    zlog::eprintf("prometheus: ARC_MOE_GU2: moe_gateup_q built with %s\n", gopts.c_str());
   cl_kernel k = kernel("decode", gopts, "moe_gateup_q");
   int M = Mp, K = E, FF = F;
   cl_mem sc = asc_;
@@ -699,7 +699,7 @@ std::string moe_per_tile_line() const {
   if (!n) return "";
   std::string t;
   for (const std::string& s : types) t += (t.empty() ? "" : ", ") + s;
-  return "inferzero: long prompts take the slower expert kernels in every layer: " + std::to_string(n) + " of " +
+  return "prometheus: long prompts take the slower expert kernels in every layer: " + std::to_string(n) + " of " +
          std::to_string(layers_.size()) + " layers have " + t + " experts, which the faster path does not take" +
          (q8_takes ? " (ARC_MOE_GEMM_Q8=1 lets it take them, to try)\n" : "\n");
 }
@@ -770,7 +770,7 @@ int moe_rg_tm_want() const {
     if (!getenv("ARC_MOE_RG_TM")) return 0;
     const int v = atoi(getenv("ARC_MOE_RG_TM"));
     if (v == 16 || v == 32 || v == 64) return v;
-    zlog::eprintf("inferzero: ARC_MOE_RG_TM=%d ignored (16, 32 or 64)\n", v);
+    zlog::eprintf("prometheus: ARC_MOE_RG_TM=%d ignored (16, 32 or 64)\n", v);
     return 0;
   }();
   const int v = env ? env : ink_down_rg_on() ? 64 : gemm_defaults().moe_rg_tm;
@@ -934,7 +934,7 @@ void moe_gemm(Layer& L, int part, int Mp, const gemm::ExpertParams& x) {
     const bool xmx_would = cl_.sg8 ? xmx_ && moe_x8_ok_ && moe_x8_env() : xmx_ && (gqt == 9 || q8_dp4a);
     static std::atomic<bool> dp4a_said{false};  // (once a process, the Researcher's review)
     if (native && xmx_would && !dp4a_said.exchange(true))
-      LOG_INF("inferzero: the %s expert tiles: DP4a on this GPU (%s)\n",
+      LOG_INF("prometheus: the %s expert tiles: DP4a on this GPU (%s)\n",
               cl_.sg8 ? "Q8_0 / Q8_16" : gqt == 9 ? "Q8_16" : "Q8_0",
               cl_.sg8 ? "8-lane XMX has no native-type tile"
               : gqt == 9 ? "Q8_16 has no XMX tile"

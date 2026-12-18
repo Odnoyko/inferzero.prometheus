@@ -1,4 +1,4 @@
-// inferzero tensor parallel: one model split over several GPUs (--gpus N), each GPU running an Engine shard
+// prometheus tensor parallel: one model split over several GPUs (--gpus N), each GPU running an Engine shard
 // (zero/mgpu/engine_tp_shard.h says what each holds) on a thread of its own, the shards in lockstep.
 //
 // The output projections' partial sums meet in host memory: GPUs that cannot reach each other's memory all reach
@@ -370,7 +370,7 @@ inline void Engine::tp_reduce_at(int rows, const TpSum& a) {
     }();
     static std::atomic<bool> hung{false};
     if (hang.r == r && c.reduces[r] + 1 == hang.k && !hung.exchange(true)) {
-      zlog::eprintf("inferzero: ARC_TP_HANG: GPU %d %s at sum %ld\n", r, hang.wait ? "gives up a wait" : "stops", hang.k);
+      zlog::eprintf("prometheus: ARC_TP_HANG: GPU %d %s at sum %ld\n", r, hang.wait ? "gives up a wait" : "stops", hang.k);
       if (hang.wait) {
         c.fault = true;
         throw zrt::GpuWaitError("GPU " + std::to_string(r) + ": its work did not finish (ARC_TP_HANG)");
@@ -503,7 +503,7 @@ inline void Engine::tp_reduce_rs(int rows, const TpSum& a) {
   for (int k = 0; k < N; ++k) over = over || ((volatile int*)c.flags)[k] != 0;  // next sum only after the next barrier)
   if (over) {  // the one-step f32 sum in the same buffer half (no GPU reads its f16 parts any more)
     static std::atomic<long> warned{0};
-    if (r == 0 && warned++ < 3) zlog::eprintf("inferzero: a partial sum beyond f16's range: summed in f32 (failsafe)\n");
+    if (r == 0 && warned++ < 3) zlog::eprintf("prometheus: a partial sum beyond f16's range: summed in f32 (failsafe)\n");
     const cl_ulong off = (cl_ulong)h * N * c.slot_floats;
     ZE_CHECK(zeCommandListAppendMemoryCopy(zrt::imm(), c.host + off + (size_t)r * stride, a.part->ptr, n * 4, nullptr, 0, nullptr));
     barrier();
@@ -612,7 +612,7 @@ inline void Engine::tp_reduce_rs_pipe(int rows, const TpSum& a) {
   for (int k = 0; k < N; ++k) over = over || ((volatile int*)c.flags)[k] != 0;
   if (over) {  // (every GPU: its puts finished, then the one-step f32 sum in the same buffer half)
     static std::atomic<long> warned{0};
-    if (r == 0 && warned++ < 3) zlog::eprintf("inferzero: a partial sum beyond f16's range: summed in f32 (failsafe)\n");
+    if (r == 0 && warned++ < 3) zlog::eprintf("prometheus: a partial sum beyond f16's range: summed in f32 (failsafe)\n");
     zrt::event_wait(ev_put(P - 1));
     c.barrier(r);
     const cl_ulong off = (cl_ulong)h * N * c.slot_floats;
@@ -723,7 +723,7 @@ inline void Engine::tpo_begin(int nch) {
       }
     ze_command_queue_desc_t qd{ZE_STYPE_COMMAND_QUEUE_DESC, nullptr, ord, idx, 2 /* in order */, 2 /* asynchronous */, 0};
     ZE_CHECK(zeCommandListCreateImmediate(zrt::ctx, d.dev, &qd, &o.dev.cl));
-    zlog::eprintf("inferzero: GPU %d: ARC_TP_OVERLAP: the prompt's sums on a thread of their own, %s (queue group %u, queue %u)\n",
+    zlog::eprintf("prometheus: GPU %d: ARC_TP_OVERLAP: the prompt's sums on a thread of their own, %s (queue group %u, queue %u)\n",
                   d.index, idx ? "the second compute queue" : "the same compute queue", ord, idx);
     o.th = std::thread([this] { tpo_loop(); });
   }
@@ -1018,7 +1018,7 @@ inline void tp_gave_up_exit() {
   if (tp_gave_up().exchange(true)) return;
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(20));
-    LOG_ERR("inferzero: the split model gave up on a GPU and the process did not end within 20 s: ended here\n");
+    LOG_ERR("prometheus: the split model gave up on a GPU and the process did not end within 20 s: ended here\n");
     fflush(stdout);
     fflush(stderr);
     _Exit(gpufail::Other);
@@ -1244,7 +1244,7 @@ class TpEngine {
       std::string err;
       if (ClRt::open_devices(n, sim, err) != n) throw std::runtime_error("--gpus " + std::to_string(n) + ": " + err);
     }
-    zlog::eprintf("inferzero: %d GPUs%s\n", n, sim ? " (ARC_TP_SIM: all on GPU 0)" : "");
+    zlog::eprintf("prometheus: %d GPUs%s\n", n, sim ? " (ARC_TP_SIM: all on GPU 0)" : "");
     const uint64_t tp_sysman_cap = Engine::snapshot_tp_sysman_cap(n, true);
     comm_.n = n;
     comm_.half.assign(n, 0);
@@ -1325,11 +1325,11 @@ class TpEngine {
     comm_.mtp_on = e0.mtp_placed() || e0.dsp_on();
     for (int r = 0; r < n; ++r) shards_[r]->mtp_split_on_ = comm_.mtp_on;
     comm_.mtp_row.assign((size_t)e0.hp.n_embd, 0.0f);
-    if (o.mtp) zlog::eprintf("inferzero: MTP drafting on the split: %s\n", comm_.mtp_on ? "on (the MTP layer is on GPU 0)" : "off (copy drafting only)");
+    if (o.mtp) zlog::eprintf("prometheus: MTP drafting on the split: %s\n", comm_.mtp_on ? "on (the MTP layer is on GPU 0)" : "off (copy drafting only)");
     if (e0.dsp_on()) {  // (8 rows of n_embd from GPU 0, or up to 7 rows x 64 candidates' ids and values a shard)
       comm_.dsp_part = std::max((size_t)8 * e0.hp.n_embd, (size_t)2 * 7 * 64);
       comm_.dsp_x.assign((size_t)n * comm_.dsp_part, 0.0f);
-      zlog::eprintf("inferzero: DSpark drafting on the split: the block on GPU 0, the candidates on every GPU\n");
+      zlog::eprintf("prometheus: DSpark drafting on the split: the block on GPU 0, the candidates on every GPU\n");
     }
     comm_.slot_floats = (size_t)e0.max_chunk * e0.hp.n_embd;
     zrt::oom_throws = true;
@@ -1347,7 +1347,7 @@ class TpEngine {
     // (ARC_TP_EVSUM, events between the GPUs for a generated token's sums, removed 2026-11-24 (#89): it hung or
     //  failed on several drivers, and ARC_TP_DEVSYNC=1 (#90, memory semaphores) does the same and passed on 2 B70s)
     if (getenv("ARC_TP_EVSUM") && atoi(getenv("ARC_TP_EVSUM")) != 0)
-      zlog::eprintf("inferzero: ARC_TP_EVSUM was removed (#89): ARC_TP_DEVSYNC=1 meets a generated token's sums on the GPUs "
+      zlog::eprintf("prometheus: ARC_TP_EVSUM was removed (#89): ARC_TP_DEVSYNC=1 meets a generated token's sums on the GPUs "
                     "instead; the sums go as without it\n");
     // (each GPU's host staging buffer (zrt::staging) at a prompt chunk's input now, one GPU at a time. Grown later,
     //  during the first long prompt, the shards' threads allocated pinned host memory at the same moment, and with
@@ -1432,7 +1432,7 @@ class TpEngine {
           }
 #endif
         }
-      } catch (const std::exception& ex_) { LOG_WRN("inferzero: freeing the split model's shards failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: freeing the split model's shards failed\n"); }
+      } catch (const std::exception& ex_) { LOG_WRN("prometheus: freeing the split model's shards failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: freeing the split model's shards failed\n"); }
       free_limit_s_ = 0;
     }
     {
@@ -1596,7 +1596,7 @@ class TpEngine {
     }
     double host = 1e30, direct = 1e30;
     for (int r = 0; r < n && timed; ++r) {
-      std::string line = "inferzero: links: GPU " + std::to_string(r);
+      std::string line = "prometheus: links: GPU " + std::to_string(r);
       char b[96];
       snprintf(b, sizeof b, " -> host %.1f GB/s, host -> GPU %d %.1f GB/s", d2h[r], r, h2d[r]);
       line += b;
@@ -1678,7 +1678,7 @@ class TpEngine {
                "memory", direct, host);
       why = b;
     }
-    zlog::eprintf("inferzero: the GPUs' sums go %s (%s)\n",
+    zlog::eprintf("prometheus: the GPUs' sums go %s (%s)\n",
                   use ? (comm_.p2p_prompt_only ? "straight from GPU to GPU for prompt chunks"
                          : comm_.p2p_tokens_only ? "straight from GPU to GPU for generated tokens, prompt chunks through host memory"
                                                  : "straight from GPU to GPU")
@@ -1724,19 +1724,19 @@ class TpEngine {
       //  driver's change from a bug)
       // (the form named: 32-bit waits, the semaphores zeroed before the numbers reach 2^31, tp_reduce_at; the 64-bit
       //  wait is not used)
-      zlog::eprintf("inferzero: ARC_TP_DEVSYNC: %s (checked on Linux compute runtimes 25.18 / 26.40 only: the driver "
+      zlog::eprintf("prometheus: ARC_TP_DEVSYNC: %s (checked on Linux compute runtimes 25.18 / 26.40 only: the driver "
                     "above)\n", no ? no : "a generated token's sums meet on the GPUs (memory semaphores: 32-bit waits, "
                                           "zeroed before they reach 2^31)");
     } else if (const char* ds2 = getenv("ARC_TP_DEVSYNC"); ds2 && atoi(ds2) != 0) {
       // (set, but not taken: said, not left silent; a run that does not use it measures nothing of it, #90)
-      zlog::eprintf("inferzero: ARC_TP_DEVSYNC: not used (%s)\n",
+      zlog::eprintf("prometheus: ARC_TP_DEVSYNC: not used (%s)\n",
                     sim ? "ARC_TP_SIM: one GPU" : n < 2 ? "one GPU" : !use ? "the sums go through host memory"
                                                                          : "ARC_TP_P2P=prompt: generated tokens through host memory");
     }
     // (a slow link: the prompt's sums wait on it; docs/multi-gpu.md says what helps)
     const double eff = use ? direct : host;
     if (timed && eff < 4.0)
-      zlog::eprintf("inferzero: the slowest link measures %.1f GB/s: long prompts will wait on their sums (a PCIe x4 or "
+      zlog::eprintf("prometheus: the slowest link measures %.1f GB/s: long prompts will wait on their sums (a PCIe x4 or "
                     "chipset slot?)\n", eff);
   }
   struct Worker {
@@ -1800,7 +1800,7 @@ class TpEngine {
             w_[r].has = false;
             w_[r].err = std::make_exception_ptr(std::runtime_error("multi-GPU: GPU " + std::to_string(r) + " did not finish freeing within " +
                                                                     std::to_string((int)free_limit_s_) + " s"));
-            zlog::eprintf("inferzero: GPU %d did not finish freeing within %d s: given up on (restart to free its memory)\n", r,
+            zlog::eprintf("prometheus: GPU %d did not finish freeing within %d s: given up on (restart to free its memory)\n", r,
                           (int)free_limit_s_);
           }
         pending_ = 0;
@@ -1813,7 +1813,7 @@ class TpEngine {
       // (a line first, 30 s before giving up: a slow path between two sums can be told from a hang in the log, R9)
       if (watch && !warned && now - moved > std::chrono::duration<double>(comm_.timeout_s)) {
         warned = true;
-        zlog::eprintf("inferzero: multi-GPU: no sum completed for %d s; given up on in 30 s more\n", (int)comm_.timeout_s);
+        zlog::eprintf("prometheus: multi-GPU: no sum completed for %d s; given up on in 30 s more\n", (int)comm_.timeout_s);
       }
       const bool still = watch && now - moved > std::chrono::duration<double>(comm_.timeout_s + 30);
       if (!comm_.failed && !still) continue;
@@ -1830,7 +1830,7 @@ class TpEngine {
           w_[r].err = std::make_exception_ptr(std::runtime_error(
               "multi-GPU: GPU " + std::to_string(r) + (still ? " made no progress for " + std::to_string((int)comm_.timeout_s + 30) + " s" : " does not answer") +
               " (it hangs?); restart (or load the model again)"));
-          zlog::eprintf("inferzero: GPU %d does not answer: given up on\n", r);
+          zlog::eprintf("prometheus: GPU %d does not answer: given up on\n", r);
         }
       if (!comm_.served) tp_gave_up_exit();  // (runz and the tools: the process ends, below)
       pending_ = 0;
