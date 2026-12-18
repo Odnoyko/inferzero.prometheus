@@ -677,7 +677,8 @@
     //  target; and at least 2 tiles a split, as the combine's cost grows with the splits (precise 4K: 22 -> 37 ms / 64
     //  tokens on the 125H at one tile a split)
     const bool qlist = split && sparse && qsa_listed_;
-    const int gq = fa_gq(), hgs = hp.n_head / gq;
+    const int gq = T > 8 ? attn_plan().fa_gq_pp : fa_gq(), hgs = hp.n_head / gq;  // (prompt chunks: fa_gq_pp, zero/gemm/attn_plan.h)
+    const bool u1 = T > 8 ? attn_plan().fa_u1_pp : attn_plan().fa_u1;
     int ns = split ? std::min(64, ((pos0 + T + 15) / 16 + 7) / 8) : 1;
     if (split && attn_plan().qsl) {
       const int all = (pos0 + T + 15) / 16;
@@ -689,7 +690,7 @@
     const bool fcomb = split && attn_plan().fa_fcomb;
     const std::string defs = "-cl-intel-256-GRF-per-thread -DGQ=" + std::to_string(gq) + " -DFA_QSA" +
                              (split ? std::string(" -DFA_QSA_SPLIT") : fa_vb_def()) + (qlist ? " -DFA_QLIST" : "") +
-                             fa_u1_def() + attn_fa_defs();
+                             (u1 ? " -DFA_U1" : "") + attn_fa_defs();
     const bool fgate = a_out >= 0 && T <= 8 && (!split || fcomb);
     cl_kernel k = kernel("ops", defs + (fcomb ? " -DFA_FCOMB" : "") + (fgate ? " -DFA_FGATE" + h8f_defs_ : std::string()), "attn_fa");
     int cap = ctx, nh = hp.n_head, nkv = hp.n_head_kv, pp = pos0, tt = T;
@@ -716,7 +717,7 @@
     //  The kind's default is for passes of 1-8 rows and, on Xe-LPG, prompt chunks that end past 4,096 keys; the other
     //  chunks take fa_fz_pp, 16 unless fz is set by hand: docs/before-after.md 2026-12-13)
     const int fz = attn_plan().fa_fz_of(T, pos0 + T);
-    size_t gws[3] = {16, (size_t)(nh / fa_gq()), (size_t)((T * ns + fz - 1) / fz * fz)}, lws[3] = {16, 1, (size_t)fz};
+    size_t gws[3] = {16, (size_t)(nh / gq), (size_t)((T * ns + fz - 1) / fz * fz)}, lws[3] = {16, 1, (size_t)fz};
     launch_flops(attn_f_bytes(nkv, hp.head_dim, pos0 + T, T, nh), attn_ops(nh, hp.head_dim, pos0, T, sparse ? hp.qsa_topk : 0));
     run("attention", k, 3, gws, lws);
     if (split && !fcomb) {
