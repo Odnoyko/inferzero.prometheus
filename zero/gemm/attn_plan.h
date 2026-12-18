@@ -174,6 +174,8 @@ struct AttnPlan {
   // group's heads, the split's last with fcomb), in place of the attn_gate_quant launch (1c); the engine takes it only
   // where attn_gate_quant would run: one sequence, no H8 output rotation
   bool fa_fgate = false;
+  int fa_gq_pp = 1;    // attn_fa's q heads a sub-group in prompt chunks (more than 8 rows): the same as fa_gq except on Alchemist
+  bool fa_u1_pp = false;  // -DFA_U1 for those
   bool fa_u1 = false;  // attn_fa: its key and value loops one row at a time (-DFA_U1, bit for bit): above 6 q heads a sub-group (Alchemist: 2)
   // Inkling's prompt attention (ink_attn_pp): q heads and consecutive rows a sub-group, which share its K / V loads
   // (bit for bit), and its register file: above one query 256 by default on the kinds with 32-byte registers, above
@@ -468,6 +470,14 @@ inline AttnPlan plan_attention(const AttnIn& in, const AttnEnv& env, std::string
   //  dg2-g10 at 256 registers, scratch messages GQ 3 37 / 40 -> 0, GQ 4 128 / 161 -> 0, GQ 6 276 / 361 -> 91 / 161,
   //  GQ 8 797 / 870 -> 386 / 500, GQ 2 0 either way (its default), 2026-12-10)
   p.fa_u1 = u1.set ? u1.v != 0 : p.fa_gq > (in.kind == Kind::XeHPG ? 2 : 6);
+  // ---- prompt chunks (more than 8 rows): Alchemist at 4 q heads with u1. The decode split (up to 8 rows) keeps 2: its
+  //      number of splits depends on the heads a sub-group, so another gq would change its sums. The prompt rows are not
+  //      split: each head's sums are the same at any gq, bit for bit (the logits after a 6,465-token prompt, cmp).
+  //      ocloc 26.40 dg2-g10 at gq 4 with u1: 0 scratch messages (above). An A770, Qwen4 6,465-token prompt: attention
+  //      902 -> 492 ms, 2026-12-18. ARC_ATTN_PLAN's gq= / ARC_ATTN_FA_GQ set by hand keep the one value for both.
+  p.fa_gq_pp = p.fa_gq;
+  if (in.kind == Kind::XeHPG && !(env.fa_gq_set && env.fa_gq > 0) && !gq.set) p.fa_gq_pp = attn_gq_div(hpg, 4);
+  p.fa_u1_pp = u1.set ? u1.v != 0 : p.fa_gq_pp > (in.kind == Kind::XeHPG ? 2 : 6);
 
   // ---- up to 8 rows
   p.dec_sg = dsg.set ? std::clamp(dsg.v, 1, 512) : env.dec_sg_set ? std::clamp(env.dec_sg, 1, 512) : k.dec_sg;  // (at most 512: apart_ holds that many splits a row)
