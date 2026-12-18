@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The watchdog for GPU test runs on Linux, as bench/gpu_guard.ps1 on Windows (docs/gpu-failsafe.md 5):
 #   bench/gpu_guard.sh --timeout 60 -- ./bin/attn_bench --edge
-# Refuses while the GPU hang marker (~/.inferzero/gpu_hang.txt, ARC_DATA_DIR when set) is from this boot (at most 12 h old) or another
+# Refuses while the GPU hang marker (~/.prometheus/gpu_hang.txt, ARC_DATA_DIR when set) is from this boot (at most 12 h old) or another
 # GPU job runs; keeps the machine from idling or sleeping (systemd-inhibit, when there); runs the command with
 # ARC_GPU_WAIT_S a little below the timeout (unless set), its output to the console and to --log; past the timeout
 # kills its process group, and if it is still there 10 s later writes the marker (kind=hang, killed=no).
@@ -19,7 +19,7 @@ while [ $# -gt 0 ]; do
 done
 if [ $# -eq 0 ]; then echo "usage: gpu_guard.sh [--timeout 60] [--wait-s S] [--log file] -- program [arguments]"; exit 1; fi
 
-DATA=${ARC_DATA_DIR:-$HOME/.inferzero}
+DATA=${ARC_DATA_DIR:-$HOME/.prometheus}
 mkdir -p "$DATA"
 MARKER="$DATA/gpu_hang.txt" LOCK="$DATA/gpu_guard.lock"
 BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)

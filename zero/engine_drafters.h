@@ -750,7 +750,7 @@
     draft_head_.raw = upload_padded(type, sub.data(), sub.size());
     draft_head_.host = up_host_;
     draft_ids_ = ids;
-    zlog::eprintf("inferzero: drafts from %d of the %d tokens (ARC_MTP_VOCAB; %d listed, %.0f MB of the head), "
+    zlog::eprintf("prometheus: drafts from %d of the %d tokens (ARC_MTP_VOCAB; %d listed, %.0f MB of the head), "
                   "verification from all\n", N, V, (int)ranked.size(), sub.size() / 1e6);
   }
   bool draft_head_on() const { return draft_head_.N > 0; }

@@ -180,7 +180,7 @@ The tools: `bench\gpu_sweep.ps1` / `.sh` (every prompt, generation, tile and dra
 `bin\event_probe.exe` (several GPUs), `bin\replay_probe.exe` (kernel launches), `bin\membw_probe.exe` (memory read
 bandwidth of the CPU, the GPU and both; docs/speed-progress.md), `bin\clinfo.exe` (what the driver
 offers), `bin\gpu_bench.exe` (the matrix engines' int8 / f16 / bf16, the vector engines and memory measured against
-the GPU's figures on paper; the launcher's More > Benchmark this GPU; a page in `%USERPROFILE%\.inferzero\bench\gpu`
+the GPU's figures on paper; the launcher's More > Benchmark this GPU; a page in `%USERPROFILE%\.prometheus\bench\gpu`
 that compares every result file there).
 
 **Measured with `gpu_bench` (2026-11-11), against EUs x maximum clock x the per-EU rate of the GPU's kind:**
@@ -245,7 +245,7 @@ One command measures every switch on any Intel GPU. It can be stopped and run ag
 - **Contexts** (`-Contexts`, default `512,4096,32768,max`): the prompt lengths that C and X measure, short, medium,
   long and the longest that runs (262144, else 131072, else 65536). Prompts over 4K run once. `-Contexts 512,4096`
   is the short version (and `-Quick`'s default).
-- **Going on after a stop**: each finished run is saved in `%USERPROFILE%\.inferzero\gpu-sweep` (one folder per
+- **Going on after a stop**: each finished run is saved in `%USERPROFILE%\.prometheus\gpu-sweep` (one folder per
   model, device and build of runz) and comes back as it was when the sweep runs again. The folder is removed when the
   sweep ends; `-Fresh` starts again.
 - **Warm-ups**: every new set of switches first runs a 512-token prompt that is not timed (new kernels build
@@ -1345,10 +1345,10 @@ prompt best of 3: the defaults (`WGX=2`, `H8_NORM`) 405.0 tok/s, `ARC_GEMM_XW_LO
 An Arc A770 (TheUniKian, issue #45), `ARC_H8_NORM` (on by default on discrete cards since .07) off / on, two rounds:
 1,210.4 / 1,223.5 and 1,209.7 / 1,211.4 tok/s: no loss, it stays on.
 
-**An Arc B580 against llama.cpp (d-dorok, issue #37, 2026-11-19; NixOS, compute runtime 26.18, inferzero 651efd8,
+**An Arc B580 against llama.cpp (d-dorok, issue #37, 2026-11-19; NixOS, compute runtime 26.18, prometheus 651efd8,
 llama.cpp b1b770d SYCL and Vulkan, `llama-bench -p 4096 -n 64 -ub 1024 -fa 1`), pp4096 / tg64 tok/s:**
 
-| Model | inferzero | llama.cpp SYCL | llama.cpp Vulkan |
+| Model | prometheus | llama.cpp SYCL | llama.cpp Vulkan |
 |---|---|---|---|
 | Qwen3.5 4B Q4_K_M | 7,915 / 92.6 | 1,520 / 95.4 | 2,411 / 79.7 |
 | Qwen3.5 9B Q4_K_M | 5,455 / 56.2 | 864 / 61.1 | 1,703 / 53.0 |

@@ -1,5 +1,5 @@
 // MCP servers for the web UI's model (the server as an MCP client): programs such as blender-mcp that give the model
-// tools of another application. Configured in %USERPROFILE%\.inferzero\mcp.json in the usual form
+// tools of another application. Configured in %USERPROFILE%\.prometheus\mcp.json in the usual form
 //   { "mcpServers": { "blender": { "command": "uvx", "args": ["blender-mcp"], "env": { "X": "1" } } } }
 // (stdio servers: one process per server, newline-delimited JSON-RPC 2.0 on its stdin / stdout, protocol 2025-06-18).
 // A server is used only where it is switched on: in plain chats ("global") or per project (mcp-enabled.json). It is
@@ -247,7 +247,7 @@ class Client : public std::enable_shared_from_this<Client> {
       p.set("protocolVersion", kProtocol);
       caps.set("roots", Json::object());
       p.set("capabilities", caps);
-      info.set("name", "inferzero");
+      info.set("name", "prometheus");
       info.set("version", "1.0");
       p.set("clientInfo", info);
       const Json r = request("initialize", p, 120000);  // (uvx / npx may download the server at its first start)
@@ -268,7 +268,7 @@ class Client : public std::enable_shared_from_this<Client> {
   std::string instructions() const { return instructions_; }
   std::vector<Tool> tools() {
     if (tools_changed_.exchange(false)) {
-      try { load_tools(); } catch (const std::exception& ex_) { LOG_WRN("inferzero: loading an MCP server's tools again failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: loading an MCP server's tools again failed\n"); }
+      try { load_tools(); } catch (const std::exception& ex_) { LOG_WRN("prometheus: loading an MCP server's tools again failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: loading an MCP server's tools again failed\n"); }
     }
     std::lock_guard<std::mutex> lk(mu_);
     return tools_;
@@ -778,7 +778,7 @@ class Client : public std::enable_shared_from_this<Client> {
         Json p = Json::object();
         p.set("requestId", (double)id);
         p.set("reason", over ? "timed out" : "the user stopped it");
-        try { notify("notifications/cancelled", p); } catch (const std::exception& ex_) { LOG_WRN("inferzero: telling an MCP server a request stopped failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: telling an MCP server a request stopped failed\n"); }
+        try { notify("notifications/cancelled", p); } catch (const std::exception& ex_) { LOG_WRN("prometheus: telling an MCP server a request stopped failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: telling an MCP server a request stopped failed\n"); }
         throw std::runtime_error(method + (over ? ": no answer within " + std::to_string(timeout_ms / 1000) + " s" : ": stopped"));
       }
       lk.lock();

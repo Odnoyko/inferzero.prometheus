@@ -36,7 +36,7 @@ inline LONG WINAPI filter(EXCEPTION_POINTERS* ep) {
   if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;  // (a crash in here, or a second thread)
   const HANDLE proc = GetCurrentProcess(), th = GetCurrentThread();
   const EXCEPTION_RECORD* er = ep->ExceptionRecord;
-  out("inferzero: crashed: exception 0x%08lx at %p", (unsigned long)er->ExceptionCode, er->ExceptionAddress);
+  out("prometheus: crashed: exception 0x%08lx at %p", (unsigned long)er->ExceptionCode, er->ExceptionAddress);
   if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2) {
     const ULONG_PTR how = er->ExceptionInformation[0];
     out(" (%s %p)", how == 0 ? "reading" : how == 1 ? "writing" : "executing", (void*)er->ExceptionInformation[1]);

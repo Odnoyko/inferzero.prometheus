@@ -164,7 +164,7 @@ class PpEngine {
     if (!o.dflash.empty()) {
       static std::once_flag said;
       std::call_once(said, [] {
-        zlog::eprintf("inferzero: DFlash2 is not used on a split model yet: the MTP block (a layer split) or plain "
+        zlog::eprintf("prometheus: DFlash2 is not used on a split model yet: the MTP block (a layer split) or plain "
                       "decoding\n");
       });
     }
@@ -198,7 +198,7 @@ class PpEngine {
     const std::vector<double> auto_s = shares.empty() && !sim() ? auto_shares(n) : std::vector<double>{};
     const bool is_auto = !auto_s.empty();
     const std::vector<int> c = cut(path, n, is_auto ? auto_s : shares, shares.empty());
-    zlog::eprintf("inferzero: %d GPUs by layers%s:", n, sim() ? " (ARC_TP_SIM: all on GPU 0)" : "");
+    zlog::eprintf("prometheus: %d GPUs by layers%s:", n, sim() ? " (ARC_TP_SIM: all on GPU 0)" : "");
     for (int r = 0; r < n; ++r) zlog::eprintf(" GPU %d layers %d-%d", gpu_of(r, n), c[r], c[r + 1] - 1);
     if (is_auto) {
       zlog::eprintf(" (auto VRAM");
@@ -211,7 +211,7 @@ class PpEngine {
       const Loop l = loop_of(g);
       sched_ = schedule(c, l);
       if ((int)sched_.size() > n)
-        zlog::eprintf("inferzero: a cut inside the loop core (layers %d-%d, visited %d times a token) passes the "
+        zlog::eprintf("prometheus: a cut inside the loop core (layers %d-%d, visited %d times a token) passes the "
                       "stream between GPUs %d times a token instead of %d; cuts at layers %d / %d (3 GPUs) avoid "
                       "that\n", l.start, l.end - 1, l.passes, (int)sched_.size() - 1, n - 1, l.start, l.end);
     }
@@ -233,10 +233,10 @@ class PpEngine {
       for (int r = 0; r < n; ++r)
         if (!zrt::devs[gpu_of(r, n)]->zctx_iso) use_xram_iso = false;
     if (xram_iso_on() && !use_xram_iso) {
-      zlog::eprintf("inferzero: ARC_PP_XRAM=1 ignored: %s\n",
+      zlog::eprintf("prometheus: ARC_PP_XRAM=1 ignored: %s\n",
                     sim() ? "ARC_TP_SIM=1" : zrt::integrated() ? "integrated GPU" : "cannot isolate 1-GPU contexts");
     } else if (use_xram_iso) {
-      zlog::eprintf("inferzero: ARC_PP_XRAM=1: isolated 1-GPU contexts%s\n",
+      zlog::eprintf("prometheus: ARC_PP_XRAM=1: isolated 1-GPU contexts%s\n",
                     auto_xram ? "" : " (using --expert-ram-gb / ARC_XRAM_GB)");
     }
     uint64_t xram_total_b = 0, xram_rem_b = 0, xram_stage_cap = 0;
@@ -424,7 +424,7 @@ class PpEngine {
       throw;
     }
     if (auto_xram && any_streamed) {
-      zlog::eprintf("inferzero: RAM tier by stage (%.1f GiB budget):", xram_total_b / GiB);
+      zlog::eprintf("prometheus: RAM tier by stage (%.1f GiB budget):", xram_total_b / GiB);
       for (int r = 0; r < n; ++r)
         zlog::eprintf("%s GPU %d (stage %d) %.1f GiB", r ? "," : "", gpu_of(r, n), r,
                       stages_[r]->ram_tier_cap_bytes() / GiB);
@@ -433,10 +433,10 @@ class PpEngine {
     rows_.resize(sched_.size());
     mtp_on_ = stages_.back()->mtp_placed();
     if (!o.dry && o.mtp) {
-      zlog::eprintf("inferzero: MTP drafting on the split: %s\n",
+      zlog::eprintf("prometheus: MTP drafting on the split: %s\n",
                     mtp_on_ ? "on (the MTP layer is on GPU 0)" : "off (plain decoding)");
       if (mtp_on_) {
-        zlog::eprintf("inferzero: MTP rollback state by stage:");
+        zlog::eprintf("prometheus: MTP rollback state by stage:");
         for (int r = 0; r < n; ++r)
           zlog::eprintf("%s GPU %d (stage %d) %.1f MiB", r ? "," : "", gpu_of(r, n), r,
                         stages_[r]->mtp_rollback_bytes() / 1048576.0);
@@ -477,7 +477,7 @@ class PpEngine {
         if (k + 1 == K) return l;
       }
     } catch (...) {
-      try { reset(); } catch (const std::exception& ex_) { LOG_WRN("inferzero: resetting the layer split after a failed pass failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: resetting the layer split after a failed pass failed\n"); }
+      try { reset(); } catch (const std::exception& ex_) { LOG_WRN("prometheus: resetting the layer split after a failed pass failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: resetting the layer split after a failed pass failed\n"); }
       throw;
     }
     static const std::vector<float> none;

@@ -352,7 +352,7 @@ The token embedding table stays in the mapped file and is read on the CPU, as fo
 **What it reuses** (the 35B's path: `zero/expert_store.h`, `zero/xcache.h`, `zero/engine_stream.h`,
 `zero/engine_moe.h`, `zero/kernels/moe.cl`, `zero/kernels/decode_moe.cl`):
 - **The expert file:** `open_or_build` writes each (layer, expert) record in the GPU raw form next to the model in
-  `%USERPROFILE%\.inferzero`, read later with unbuffered I/O, one record per read.
+  `%USERPROFILE%\.prometheus`, read later with unbuffered I/O, one record per read.
 - **The cache:** the LRU pools by record size, with prefetch of the next layer's misses while the GPU works.
   A prompt chunk takes new experts at the back of the list, so a prompt doesn't sweep the cache. The 35B on this
   laptop runs this way today, with its experts on the SSD.
@@ -438,7 +438,7 @@ they are, with nothing of its own but the record recipe:
   - With `ARC_XCPU=1` a miss in the GPU cache is computed on the CPU from the RAM tier (NVFP4 and Q8_0 CPU dots, situ
     plus the gate-up scale), so the loop's later passes don't wait on a copy.
 - **The expert file's place:** next to the GGUF when the model is inside the data folder
-  (`%USERPROFILE%\.inferzero`, or `ARC_DATA_DIR` when set), else in the data folder's `zero\models\<gguf name>\`, as
+  (`%USERPROFILE%\.prometheus`, or `ARC_DATA_DIR` when set), else in the data folder's `zero\models\<gguf name>\`, as
   for the 35B (`zero/expert_store.h`). The SSD tier is only as fast as that drive. A data folder on a slow or USB
   drive makes every miss slow; on this laptop the models and the data folder stay on C: (D: hangs under random
   access).

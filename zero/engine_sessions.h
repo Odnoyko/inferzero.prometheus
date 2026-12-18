@@ -598,7 +598,7 @@
     if (real <= 0) return;
     const double d = (kv_est_tight_ - real) / real;
     if (std::fabs(d) > 0.02)
-      LOG_WRN("inferzero: the tight plan's KV estimate %.3f GiB against %.3f GiB allocated (%+.1f %%): plan_tight's copy "
+      LOG_WRN("prometheus: the tight plan's KV estimate %.3f GiB against %.3f GiB allocated (%+.1f %%): plan_tight's copy "
               "of the load's rules has drifted (please report)\n", kv_est_tight_ / 1073741824.0, real / 1073741824.0, 100 * d);
   }
   void plan_tight() {
@@ -784,7 +784,7 @@
       if (quiet) return room;
       kv_est_tight_ = kv_est(ctx, true);  // (for the check against ctx_bytes after the load: kv_drift_check)
       if (getenv("ARC_FIT_PARTS") && !opt.dry)  // (diagnostics: the tight plan's room by part, with runz's memory line)
-        zlog::eprintf("inferzero: room %.3f GiB = fixed %.2f + activations %.3f + staging %.3f + residual %.3f + states %.3f + "
+        zlog::eprintf("prometheus: room %.3f GiB = fixed %.2f + activations %.3f + staging %.3f + residual %.3f + states %.3f + "
                       "KV %.3f + MTP %.3f + partials %.3f + reserve %.3f - driver credit %.3f (the old rule's %.2f)\n", room / GiB,
                       (dense_rows ? 0.25 : 0.4), act / GiB, stage / GiB, resid / GiB, snaps / GiB,
                       kv_est(ctx, true) * std::max(opt.slots, 1) / GiB, mtp_part / GiB, apart / GiB,
@@ -800,7 +800,7 @@
     //  every weight on the card and 4,096-token chunks, out of memory)
     tight_ = opt.tight || (disc ? total > budget - keep_old : total > 0.85 * budget);
     if (getenv("ARC_HOST_KEEP_GB") && disc && keep < keep_auto - 0.05 * GiB && !opt.dry && tight_)
-      zlog::eprintf("inferzero: warning: ARC_HOST_KEEP_GB leaves %.2f GiB of room on the GPU, below the automatic %.2f: "
+      zlog::eprintf("prometheus: warning: ARC_HOST_KEEP_GB leaves %.2f GiB of room on the GPU, below the automatic %.2f: "
                     "its buffers may not fit and the GPU may page (issue #37)\n", keep / GiB, keep_auto / GiB);
     double want = opt.host_weights_gb >= 0 ? opt.host_weights_gb * GiB : 0;
     if (opt.host_weights_gb < 0 && tight_ && disc) {
@@ -831,12 +831,12 @@
           const double room_s = room_for(st[0], st[1], true);
           const bool fits = total <= budget - room_s;
           if (getenv("ARC_FIT_PARTS") && !opt.dry)
-            zlog::eprintf("inferzero: the small plan at chunks of %d and %dK segments: room %.3f GiB, %s %.3f GiB\n",
+            zlog::eprintf("prometheus: the small plan at chunks of %d and %dK segments: room %.3f GiB, %s %.3f GiB\n",
                           (int)st[0], (int)st[1] / 1024, room_s / GiB, fits ? "fits, with" : "short by",
                           std::fabs(budget - room_s - total) / GiB);
           if (!fits) continue;
           if (!opt.dry)
-            zlog::eprintf("inferzero: the tight plan: prompt chunks of %d and residual segments of %dK tokens instead of %.2f "
+            zlog::eprintf("prometheus: the tight plan: prompt chunks of %d and residual segments of %dK tokens instead of %.2f "
                           "GiB of the weights in RAM (%s; ARC_TIGHT_SMALL=0: the weights in RAM)\n", (int)st[0], (int)st[1] / 1024,
                           want / GiB,
                           st[0] < 512 ? "the prompt about half as fast, generation faster: an A770's 27B at 92K 676 -> 311 "

@@ -20,11 +20,11 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $runz = Join-Path $root "bin\runz.exe"
 $ref = Join-Path $root "bin\ref_forward.exe"
-foreach ($e in $runz, $ref) { if (-not (Test-Path $e)) { throw "$e not found: run this from an inferzero package (or build it first)" } }
+foreach ($e in $runz, $ref) { if (-not (Test-Path $e)) { throw "$e not found: run this from a prometheus package (or build it first)" } }
 if (-not (Test-Path $Model)) { throw "no model at $Model" }
 if (Get-Process serverz, runz -ErrorAction SilentlyContinue) { throw "a serverz / runz is running: stop it first (two programs on one GPU can fail)" }
 # (the file's name and its size: a folder per model file, as kl_options.sh, so no model reads another's references)
-$work = Join-Path $env:USERPROFILE (".inferzero\kl-options\" + ((Split-Path $Model -Leaf) -replace '[^A-Za-z0-9._-]', '_') + "-" + (Get-Item -LiteralPath $Model).Length)
+$work = Join-Path $env:USERPROFILE (".prometheus\kl-options\" + ((Split-Path $Model -Leaf) -replace '[^A-Za-z0-9._-]', '_') + "-" + (Get-Item -LiteralPath $Model).Length)
 if ($Fresh) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
 New-Item -ItemType Directory -Force $work | Out-Null
 function Stamp([string]$x) { Write-Host ("{0} {1}" -f (Get-Date -Format 'HH:mm:ss'), $x) }
@@ -77,7 +77,7 @@ $refSparse = if ($qsa) { Get-Ref "ref_sparse64" @{ REF_TOPK = "64" } } else { $n
 $rows = New-Object System.Collections.ArrayList
 function Add-Row([string]$opt, [string]$against, [string]$refFile, [hashtable]$envs) {
   $o = Invoke-Exe $runz @($Model, "--tokens-file", $ids, "--kl-ref", $refFile, "--n", "1") $envs
-  $m = [regex]::Match($o, 'KL\(ref \|\| inferzero\) = ([0-9.]+) \(mean over (\d+) positions, max ([0-9.]+)\), top token agrees (\d+) / (\d+)')
+  $m = [regex]::Match($o, 'KL\(ref \|\| prometheus\) = ([0-9.]+) \(mean over (\d+) positions, max ([0-9.]+)\), top token agrees (\d+) / (\d+)')
   # (the share without the reference's near-ties, the rule of 2026-11-24: runz prints it after the strict one)
   $nt = [regex]::Match($o, 'without near-ties \(ref top-2 margin < [0-9.]+\): (\d+) / (\d+)')
   $tie = if ($nt.Success) { "$($nt.Groups[1].Value) / $($nt.Groups[2].Value)" } else { "-" }

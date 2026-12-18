@@ -563,7 +563,7 @@ and writes `results.tsv` to a temp folder. A row is one of:
 - SHORT (fewer than 16 tokens generated);
 - FAIL / ERROR.
 
-The shell's `ARC_*` / `INFERZERO_*` / `ZE_*` variables are cleared for the runs, except `ARC_DATA_DIR` and
+The shell's `ARC_*` / `PROMETHEUS_*` / `ZE_*` variables are cleared for the runs, except `ARC_DATA_DIR` and
 `ZE_AFFINITY_MASK`. Until the shared layer exists, it compares fusion off / on and the paths that must equal base.
 Phase 1 adds `ARC_GEMM_SHARED` on / off.
 

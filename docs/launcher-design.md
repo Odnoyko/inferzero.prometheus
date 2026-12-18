@@ -2,7 +2,7 @@
 
 ## Two levels (built 2026-12-03, plan item 3's launcher pass)
 
-The user, 2026-12-02: "regular users will have problems setting inferzero if its like this even with complete options
+The user, 2026-12-02: "regular users will have problems setting prometheus if its like this even with complete options
 in the launcher". Both launchers now have two levels:
 
 - **The main path asks only for the model.** The rest is picked: Fit auto, the chunk, the GPU order and split, the
@@ -101,7 +101,7 @@ or exclude each other, options that can or can't be chosen, ease of use, Windows
 ## Windows (WinForms)
 
 ```
-+- inferzero ------------------------------------------------------------------------------------+
++- prometheus ------------------------------------------------------------------------------------+
 | Models                                  | Qwen3.8 27B GSQ IQ3_S                    13.2 GB file   |
 |-----------------------------------------|-----------------------------------------------------|
 | > Qwen3.8 27B GSQ IQ3_S    13.2 GB  fits |  Drafting       [ Off | MTP | MTP + DFlash2 ]  (i)  |
@@ -180,7 +180,7 @@ The groups come from the catalog's `or:` relations and from the model list's fla
 ## Linux (bash, 80 columns)
 
 ```
- inferzero  Qwen3.8 27B GSQ IQ3_S  13.2 GB                       GPU 13.9 / 16.0 GiB
+ prometheus  Qwen3.8 27B GSQ IQ3_S  13.2 GB                       GPU 13.9 / 16.0 GiB
  -------------------------------------------------------------------------------
    Models                          Options for the selected model
  > Qwen3.8 27B GSQ IQ3_S    fits     Drafting   (MTP + DFlash2)   [Off|MTP|MTP+DF]
@@ -212,7 +212,7 @@ The groups come from the catalog's `or:` relations and from the model list's fla
   `serverz --list-models`. Neither launcher keeps its own list of options.
 - **What a switch does when you Start:** a variant option starts the model under its variant id
   (`qwen3.8-27b-mtp-fastdraft`, which the server loads with that option, step 2). Other options go in as today, as
-  an environment variable or a flag. Choices are kept in `~/.inferzero/options.json` as now, so earlier choices still
+  an environment variable or a flag. Choices are kept in `~/.prometheus/options.json` as now, so earlier choices still
   apply.
 - **Defaults stay the engine's:** a switch left alone stays "default", so a later release's better default reaches
   you. "Changed from the defaults" lists only what you changed.

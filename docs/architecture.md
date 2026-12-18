@@ -1,4 +1,4 @@
-# How inferzero works
+# How prometheus works
 
 (Moved from the README on 2026-10-31.)
 
@@ -73,7 +73,7 @@
   (GPU). A request resumes from the latest one inside its shared prefix. Gemma 4 has no recurrent state and moves
   back to any position its sliding-window rings still cover. A cancelled prompt rolls the block in progress back
   (DeltaNet states from a host copy taken at the block start) and keeps the blocks before it.
-- Compiled kernels are cached in `%USERPROFILE%\.inferzero\kernels` (keyed by source, options and driver), so
+- Compiled kernels are cached in `%USERPROFILE%\.prometheus\kernels` (keyed by source, options and driver), so
   only the first use of a kernel variant pays the driver's compile time.
 - `serverz` chooses per model whether a long prompt goes layer by layer or chunk by chunk, and gathers its prompt
   checkpoints from inside a segment: [design-server-layer-prompts.md](design-server-layer-prompts.md).

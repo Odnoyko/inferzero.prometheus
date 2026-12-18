@@ -26,12 +26,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$MODEL" ] && [ -f "$MODEL" ] || { echo "kl_options: --model <model.gguf> (a file)" >&2; exit 2; }
 RUNZ=$ROOT/bin/runz REF=$ROOT/bin/ref_forward
-for e in "$RUNZ" "$REF"; do [ -x "$e" ] || { echo "kl_options: $e not found (an inferzero package, or ./build.sh)" >&2; exit 1; }; done
+for e in "$RUNZ" "$REF"; do [ -x "$e" ] || { echo "kl_options: $e not found (a prometheus package, or ./build.sh)" >&2; exit 1; }; done
 if pgrep -x serverz >/dev/null || pgrep -x runz >/dev/null; then echo "kl_options: a serverz / runz is running: stop it first" >&2; exit 1; fi
 # (the file's name, other characters as _, and its size: a folder per model file, so no model reads another's cached
 #  references. Until 2026-11-22 tr -c 'A-Za-z0-9._-\n' took "_-\n" for a reverse range and failed, and every model
-#  shared ~/.inferzero/kl-options/ itself: Daleang, #73)
-WORK="$HOME/.inferzero/kl-options/$(basename "$MODEL" | sed 's/[^A-Za-z0-9._-]/_/g')-$(stat -c %s "$MODEL")"
+#  shared ~/.prometheus/kl-options/ itself: Daleang, #73)
+WORK="$HOME/.prometheus/kl-options/$(basename "$MODEL" | sed 's/[^A-Za-z0-9._-]/_/g')-$(stat -c %s "$MODEL")"
 [ "$FRESH" = 1 ] && rm -rf "$WORK"
 mkdir -p "$WORK"
 stamp() { echo "$(date +%H:%M:%S) $*" >&2; }
@@ -72,7 +72,7 @@ add_row() {  # option against ref env...
   local opt=$1 against=$2 ref=$3; shift 3
   local o m
   o=$(env "$@" "$RUNZ" "$MODEL" --tokens-file "$IDS" --kl-ref "$ref" --n 1 2>&1)
-  m=$(grep -oE 'KL\(ref \|\| inferzero\) = [0-9.]+ \(mean over [0-9]+ positions, max [0-9.]+\), top token agrees [0-9]+ / [0-9]+' <<<"$o" | tail -n 1)
+  m=$(grep -oE 'KL\(ref \|\| prometheus\) = [0-9.]+ \(mean over [0-9]+ positions, max [0-9.]+\), top token agrees [0-9]+ / [0-9]+' <<<"$o" | tail -n 1)
   # (the share without the reference's near-ties, the rule of 2026-11-24: runz prints it after the strict one)
   local nt
   nt=$(grep -oE 'without near-ties \(ref top-2 margin < [0-9.]+\): [0-9]+ / [0-9]+' <<<"$o" | tail -n 1 | sed -E 's/.*: ([0-9]+ \/ [0-9]+)$/\1/')

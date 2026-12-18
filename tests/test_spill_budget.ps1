@@ -19,7 +19,7 @@
 # A model not in the Hugging Face cache, or with no row for this card, is said and skipped (its spilling forms printed).
 # A run that checked no model is NOTHING CHECKED and fails, but with -AllowNone. Inside another gpu_guard (the whole
 # suite run through it) its own guarded runs would all be refused: it says so and checks nothing, the same way.
-# The expert path is pinned (ARC_XSPLIT=0) and the shell's ARC_*, INFERZERO_* and ZE_* variables are cleared for the
+# The expert path is pinned (ARC_XSPLIT=0) and the shell's ARC_*, PROMETHEUS_* and ZE_* variables are cleared for the
 # runs (but ARC_DATA_DIR and ZE_AFFINITY_MASK) and put back after, as tests\test_launch_budget.ps1 does. Windows
 # PowerShell 5.1 and 7.
 param(
@@ -38,7 +38,7 @@ if (-not (Test-Path $runz)) { throw "no bin\runz.exe: build it first (.\build.ps
 $Models = @($Models | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 
 # (gpu_guard's lock file, as it finds it itself: one guard at a time)
-$dataDir = if ($env:ARC_DATA_DIR) { $env:ARC_DATA_DIR } else { Join-Path $env:USERPROFILE ".inferzero" }
+$dataDir = if ($env:ARC_DATA_DIR) { $env:ARC_DATA_DIR } else { Join-Path $env:USERPROFILE ".prometheus" }
 $lock = Join-Path $dataDir "gpu_guard.lock"
 if (Test-Path -LiteralPath $lock) {
   $holder = 0
@@ -81,7 +81,7 @@ function Invoke-Runz([string[]]$a) {
 
 $keep = @("ARC_DATA_DIR", "ZE_AFFINITY_MASK")
 $saved = @{}
-foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|INFERZERO_|ZE_)" })) {
+foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|PROMETHEUS_|ZE_)" })) {
   if ($keep -contains $v.Name) { continue }
   $saved[$v.Name] = $v.Value
   Remove-Item "Env:$($v.Name)"

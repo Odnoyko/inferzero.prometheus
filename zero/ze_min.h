@@ -1,5 +1,5 @@
-// inferzero: minimal Level Zero (oneAPI L0) declarations + a dynamic loader for ze_loader.dll (installed with the
-// Intel graphics driver). Only what inferzero uses; the layouts follow ze_api.h (Level Zero spec 1.x).
+// prometheus: minimal Level Zero (oneAPI L0) declarations + a dynamic loader for ze_loader.dll (installed with the
+// Intel graphics driver). Only what prometheus uses; the layouts follow ze_api.h (Level Zero spec 1.x).
 #pragma once
 #include <cstdint>
 #include <cstddef>

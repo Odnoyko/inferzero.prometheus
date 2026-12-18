@@ -6,8 +6,8 @@ CXX="${CXX:-g++}"
 command -v "$CXX" >/dev/null || { echo "run_cpu_tests.sh: $CXX not found" >&2; exit 1; }
 
 ARCH=(-mavx2 -mfma -mf16c)
-if [ -n "${INFERZERO_MARCH:-}" ]; then
-  ARCH=(-march="$INFERZERO_MARCH")
+if [ -n "${PROMETHEUS_MARCH:-}" ]; then
+  ARCH=(-march="$PROMETHEUS_MARCH")
 elif [ -r /proc/cpuinfo ] &&
      ! { grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo && grep -qw f16c /proc/cpuinfo; }; then
   ARCH=(-march=native)

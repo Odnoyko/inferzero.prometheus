@@ -1,7 +1,7 @@
-# Starts / stops the inferzero server in the background for Pi and other OpenAI-compatible clients.
+# Starts / stops the prometheus server in the background for Pi and other OpenAI-compatible clients.
 #
 #   zero-server start                  asks which model to load: every supported GGUF model in the Hugging Face cache
-#                                     (and %USERPROFILE%\.inferzero\models), listed by its full name; Enter keeps the
+#                                     (and %USERPROFILE%\.prometheus\models), listed by its full name; Enter keeps the
 #                                     running one. Waits until the server is ready.
 #   zero-server start -Model 27b       the same without asking: a shortcut (27b 35b 35b-s 35b-mtp qwen4 inkling flash 9b 4b g12 e4b g26 g31,
 #                                     with -mtp / -vision / -std / -nodf / -df for a variant), a model id, part of a model's
@@ -29,7 +29,7 @@
 # 3 not ready (no progress for 10 minutes, or an hour in all), 4 the port is used by another program.
 #
 # The server keeps running after Pi exits, so the next session skips the model load and reuses the prompt cache.
-# Log: %USERPROFILE%\.inferzero\logs\server.log (written anew at each start; the previous ones next to it as
+# Log: %USERPROFILE%\.prometheus\logs\server.log (written anew at each start; the previous ones next to it as
 #      server_<date>_<time>.log, e.g. server_2026-11-09_14-13-48.log, the newest 10; older ones as .zip, 90 days /
 #      200 MB at most). -LogDir D (or ARC_LOG_DIR): D\server.log and the earlier ones in D. serverz keeps the same
 #      files itself where it is started some other way (src/server_log.h)
@@ -94,7 +94,7 @@ param(
   [switch]$Quiet,
   # (added last: the positions of the options above stay as they were)
   [string]$Preset = "",   # start / restart: the options of a saved preset; save-preset: its name
-  [string]$LogDir = "",   # the logs folder (default %USERPROFILE%\.inferzero\logs; also ARC_LOG_DIR); kept; "default" forgets it
+  [string]$LogDir = "",   # the logs folder (default %USERPROFILE%\.prometheus\logs; also ARC_LOG_DIR); kept; "default" forgets it
   [string]$Add = "",      # model-dirs: a model folder to add
   [string]$Remove = "",   # model-dirs: a model folder to remove
   [switch]$DryRun,        # start / restart: print the command and the memory estimate, start nothing
@@ -143,7 +143,7 @@ if ($rest.Count) {
 }
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot "app-dir.ps1")
-$stateDir = Get-AppDir  # (%USERPROFILE%\.inferzero; renamed from arcinfer once)
+$stateDir = Get-AppDir  # (%USERPROFILE%\.prometheus; renamed from arcinfer once)
 # the meeting recorder: bin\zero_recorder.exe, or arc_recorder.exe from a build before the rename (2026-11-10)
 function Get-RecorderExe {
   foreach ($n in "zero_recorder", "arc_recorder") { $e = Join-Path $root "bin\$n.exe"; if (Test-Path $e) { return $e } }
@@ -153,7 +153,7 @@ New-Item -ItemType Directory -Force $stateDir | Out-Null
 
 # ---- speed / accuracy options (QUEUE O2, 2026-11-21): the catalog scripts\options.tsv (one row an option: its id,
 # switch, values, default, plain title, what it does, the PCs it is for, its cost, same output or KL), the choices in
-# %USERPROFILE%\.inferzero\options.json ({"copy_draft": "on", "xcpu": "off", "budget": "12"}), kept for later starts.
+# %USERPROFILE%\.prometheus\options.json ({"copy_draft": "on", "xcpu": "off", "budget": "12"}), kept for later starts.
 # -Opt id / -Opt id=value turns one on, -NoOpt id off (an option on by default: off), and `zero-server options` lists
 # them with what each does and whether it is for this PC. An env option goes into the server's environment, a flag
 # onto its command line
@@ -181,7 +181,7 @@ function Find-Opt([string]$id) {
 }
 # (the preset first, before -Opt / -NoOpt / -DefaultOpt below: a preset's switches were read after them and dropped,
 #  audit 2026-11-23 M7)
-# ---- presets: %USERPROFILE%\.inferzero\presets\<name>.json, {"Model": "35b", "Ctx": "65536", "Npu": "on", "NoMtp": true}:
+# ---- presets: %USERPROFILE%\.prometheus\presets\<name>.json, {"Model": "35b", "Ctx": "65536", "Npu": "on", "NoMtp": true}:
 # zero-server's own option names (the launcher's "Save as preset" writes the same). start -Preset <name> takes them;
 # an option given on the command line wins over the preset's.
 $presetDir = Join-Path $stateDir "presets"
@@ -316,13 +316,13 @@ $Asr = Speech-Value "Asr" $Asr $false
 $Ctx = "$Ctx".Trim().ToLower()
 if ($Ctx -eq "0") { $Ctx = "" }
 if ($Ctx -and $Ctx -ne "auto" -and $Ctx -notmatch '^\d+$') { throw "-Ctx: a number of tokens or auto (got '$Ctx')" }
-# the engine: inferzero (Level Zero); -NoStream keeps every expert on the GPU
+# the engine: prometheus (Level Zero); -NoStream keeps every expert on the GPU
 $Engine = if ($NoStream) { "zero-nostream" } else { "zero" }
 # ($moe: the model has routed experts, from serverz --list-models; only those keep their experts on the SSD)
 function Engine-Text([string]$e, [bool]$moe = $false) {
   switch ($e) {
-    "zero" { if ($moe) { "inferzero (Level Zero; experts on the SSD with a GPU cache)" } else { "inferzero (Level Zero)" } }
-    "zero-nostream" { "inferzero without the SSD cache (Level Zero; every weight on the GPU)" }
+    "zero" { if ($moe) { "prometheus (Level Zero; experts on the SSD with a GPU cache)" } else { "prometheus (Level Zero)" } }
+    "zero-nostream" { "prometheus without the SSD cache (Level Zero; every weight on the GPU)" }
     default { "an older server ($e)" }
   }
 }
@@ -348,7 +348,7 @@ $base = "http://127.0.0.1:$Port"
 # saved conversations (server --session-cache-gb, default 8 GB)
 $sessDir = if ($SessionDir) { $SessionDir } else { Join-Path $stateDir "zero\sessions" }  # (status / clear-cache: -SessionDir's folder)
 
-# The models come from `serverz.exe --list-models` (Hugging Face cache + %USERPROFILE%\.inferzero\models): name, file,
+# The models come from `serverz.exe --list-models` (Hugging Face cache + %USERPROFILE%\.prometheus\models): name, file,
 # alias (= the model id of the API and Pi), shortcut, the context --ctx auto chose for the current GPU memory. The
 # context is auto unless -Ctx is given: the largest that fits the GPU memory currently set less 0.5 GiB for the
 # driver, at most the trained one (Intel Graphics Software can change the GPU memory; it is then
@@ -391,25 +391,25 @@ function Stop-Arc {
     Where-Object { $_.ExecutablePath -like "$root\bin\serverz.exe" -and $_.CommandLine -match "--port\s+$Port\b" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $stopped = $true }
   # A new server that allocates its GPU memory while Windows is still releasing the old one's can run at half speed
-  # for its whole life (measured: Qwen3.6 35B on inferzero 26.4 -> 11.9 tok/s when started at once, normal with
+  # for its whole life (measured: Qwen3.6 35B on prometheus 26.4 -> 11.9 tok/s when started at once, normal with
   # 5 s in between): the process ends first, then a short pause.
   if ($stopped) {
     Get-Process -Name server, serverz -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root\bin\server*.exe" } |
       Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 5
-    Say "inferzero server stopped."
+    Say "prometheus server stopped."
   }
   return $stopped
 }
 
-# The models serverz.exe finds (Hugging Face cache + inferzero's model folder), with their alias.
+# The models serverz.exe finds (Hugging Face cache + prometheus's model folder), with their alias.
 function Get-Models {
   $all = @(& $exe --list-models | ConvertFrom-Json | ForEach-Object { $_ })  # (Windows PowerShell: unroll the array)
   foreach ($m in $all) { $m | Add-Member ctx 0 -Force }  # (only -Ctx sets a fixed context here)
   return $all
 }
 
-# Pi's model list (~/.pi/agent/models.json, provider "inferzero") follows what is on disk: a model deleted from the
+# Pi's model list (~/.pi/agent/models.json, provider "prometheus") follows what is on disk: a model deleted from the
 # Hugging Face cache leaves Pi's /model, a new one appears; each with its context (the running one's from the server)
 function Sync-PiModels {
   if (-not (Test-Path (Join-Path $env:USERPROFILE ".pi\agent"))) { return }
@@ -446,7 +446,7 @@ function Pick-Model($models, $runningPath, $runningAlias) {
     Write-Host ("   {0}  [{1}]{2}" -f $m.file, ($tags -join ", "), $mark)
   }
   $skip = @($models | Where-Object { -not $_.supported })
-  if ($skip.Count) { Write-Host ("  (not supported by inferzero: " + (($skip | ForEach-Object { "$($_.name) [$($_.arch)]" }) -join ", ") + ")") }
+  if ($skip.Count) { Write-Host ("  (not supported by prometheus: " + (($skip | ForEach-Object { "$($_.name) [$($_.arch)]" }) -join ", ") + ")") }
   $prompt = if ($runningPath) { "Model number (Enter = keep the running model)" } else { "Model number" }
   while ($true) {
     $a = Read-Host $prompt
@@ -459,7 +459,7 @@ function Pick-Model($models, $runningPath, $runningAlias) {
 
 if ($Action -in "help", "--help", "-h") {
   $short = @"
-zero-server: the inferzero server in the background (port $Port), for Pi, the web UI and other OpenAI-compatible
+zero-server: the prometheus server in the background (port $Port), for Pi, the web UI and other OpenAI-compatible
 clients. Options take one dash or two, any case.
 
   zero-server start [-Model <shortcut|id|file>] [options]   start, or switch the model; waits until ready
@@ -489,7 +489,7 @@ More: zero-server help options (every option) | help writing (values, paths) | h
       | help all. Exit codes: 0 ok, 1 wrong option, 2 the server stopped while loading, 3 timeout, 4 port in use.
 "@
   $full = @"
-zero-server: the inferzero server in the background (port $Port), for Pi and other OpenAI-compatible clients.
+zero-server: the prometheus server in the background (port $Port), for Pi and other OpenAI-compatible clients.
 Options take one dash or two, any case (-Whisper auto, --whisper auto); WRITING OPTIONS below says how to write
 values and paths, WHEN IT FAILS what an error means.
 
@@ -500,12 +500,12 @@ values and paths, WHEN IT FAILS what an error means.
   zero-server status              running model, its context and chunk size, saved conversations
   zero-server stop                stop the server and free the GPU memory
   zero-server clear-cache         delete saved conversations (session cache). Saved system prompts (per project
-                                 folder, 8 GB in all, reused across restarts) are in %USERPROFILE%\.inferzero\zero\prefix;
+                                 folder, 8 GB in all, reused across restarts) are in %USERPROFILE%\.prometheus\zero\prefix;
                                  deleting that folder is safe while the server is stopped.
   zero-server record [-App Zoom.exe] [-NoMic] [-Title "weekly"]
                                  record a meeting in the background (bin\zero_recorder.exe): your microphone as
                                  "Me", the app's sound (Zoom.exe, Teams.exe, chrome.exe...; without -App: all the
-                                 speakers play) as "Others", into %USERPROFILE%\.inferzero\recordings\. It goes on
+                                 speakers play) as "Others", into %USERPROFILE%\.prometheus\recordings\. It goes on
                                  if the server stops or restarts.
   zero-server record-stop         end it: the server transcribes it (Me / Others) in the Meetings tab, now or
                                  at its next start
@@ -519,11 +519,11 @@ values and paths, WHEN IT FAILS what an error means.
   zero-server version [-Check]    this package's version and commit; -Check asks GitHub for the latest release
   zero-server pull <key,key>      download models of the catalog into the Hugging Face cache (no Python):
                                  4b 9b 35b 27b qwen4 inkling flash g12 g31 e4b asr whisper; pull alone lists them (also get)
-  zero-server pack -Model <m>     an inferzero package of a MoE model (its experts in a file of their own, in
-                                 %USERPROFILE%\.inferzero\zero\models; inferzero reads it, other programs do not); its
+  zero-server pack -Model <m>     a prometheus package of a MoE model (its experts in a file of their own, in
+                                 %USERPROFILE%\.prometheus\zero\models; prometheus reads it, other programs do not); its
                                  mmproj / mtp- files are copied in. remove-original -Model <.gguf> then deletes the
                                  original GGUF (every part) once the package is complete
-  zero-server presets [-Json]     the saved presets (%USERPROFILE%\.inferzero\presets\<name>.json)
+  zero-server presets [-Json]     the saved presets (%USERPROFILE%\.prometheus\presets\<name>.json)
   zero-server save-preset -Preset <name> [options]   save the options given (the model too) as a preset;
                                  start -Preset <name> uses them. Delete one: delete its .json file.
   zero-server help [options|writing|errors|all]   help (also --help, -h)
@@ -605,7 +605,7 @@ Options for start / restart:
                                  experts (MTP layer included) on the SSD and the most used ones in a GPU cache
                                  and read the next layer's missing experts while the GPU computes (35B and Flash
                                  Next: 131,072 tokens of context by default, up to 262,144 with -Ctx). The first start writes the expert file (35B: 16 GB, ~2.5 min; Flash Next:
-                                 56 GB, ~9.5 min; Gemma 4 26B: 13 GB, ~1 min) to %USERPROFILE%\.inferzero\zero (safe
+                                 56 GB, ~9.5 min; Gemma 4 26B: 13 GB, ~1 min) to %USERPROFILE%\.prometheus\zero (safe
                                  to delete: it is written again).
   -Vision on|off                 image / audio input (default on). off: the projector (mmproj) is not loaded and
                                  --ctx auto keeps no GPU memory for it, so the context is longer
@@ -646,7 +646,7 @@ Options for start / restart:
   -NoSwap                        the server keeps its model (requests for another model do not switch)
   -Host <addr>                   listen address (default 127.0.0.1; 0.0.0.0 = other computers too); also --host,
                                  --host=<addr>, and the older name -ListenHost
-  -SessionDir <folder>           where saved conversations go (default %USERPROFILE%\.inferzero\zero\sessions)
+  -SessionDir <folder>           where saved conversations go (default %USERPROFILE%\.prometheus\zero\sessions)
   -Quiet                         no messages
 A running server is kept when the model and every option given match; otherwise it is restarted with them.
 
@@ -665,7 +665,7 @@ WRITING OPTIONS
                                 -Asr         a Qwen3-ASR .gguf FILE (its mmproj-*.gguf next to it)
                                 -SessionDir  a folder (made when it is missing)
                                 Usually none is needed: shortcuts (-Model 35b) and auto find them in the Hugging Face
-                                cache, %USERPROFILE%\.inferzero\models and the folders in model-dirs.txt.
+                                cache, %USERPROFILE%\.prometheus\models and the folders in model-dirs.txt.
 
 WHEN IT FAILS (the message, then what to do)
   -Whisper: no folder / holds no model.bin / is a file
@@ -745,7 +745,7 @@ function Get-Version {
   $v = [ordered]@{ version = ""; commit = ""; built = ""; prebuilt = (Test-Path $pb); folder = $root }
   if ($v.prebuilt) {
     $l = (Get-Content -Encoding UTF8 $pb -TotalCount 1).Trim()
-    if ($l -match '^(?:arc)?inferzero (\S+) \(built ([^,]+), commit (\w+)\)') { $v.version = $Matches[1]; $v.built = $Matches[2]; $v.commit = $Matches[3] }
+    if ($l -match '^(?:arc)?prometheus (\S+) \(built ([^,]+), commit (\w+)\)') { $v.version = $Matches[1]; $v.built = $Matches[2]; $v.commit = $Matches[3] }
   } else {
     try {
       $c = (& git -C $root rev-parse --short HEAD 2>$null)
@@ -760,7 +760,7 @@ function Get-Version {
 # the latest release on GitHub against this package: up to date when its zip is this commit (or, in a git clone, an
 # ancestor of HEAD), newer when it came out after this package was built
 function Get-UpdateInfo($v) {
-  $r = Invoke-RestMethod "https://api.github.com/repos/rizagp/inferzero/releases/latest" -TimeoutSec 10 -Headers @{ "User-Agent" = "inferzero-zero-server" }
+  $r = Invoke-RestMethod "https://api.github.com/repos/rizagp/inferzero/releases/latest" -TimeoutSec 10 -Headers @{ "User-Agent" = "prometheus-zero-server" }
   $names = @($r.assets | ForEach-Object { $_.name })
   $relCommit = ""
   foreach ($n in $names) { if ($n -match '-([0-9a-f]{7,})-win64\.zip$') { $relCommit = $Matches[1] } }
@@ -775,8 +775,8 @@ function Get-UpdateInfo($v) {
   return [ordered]@{ latest = $r.tag_name; published = $r.published_at; url = $r.html_url; commit = $relCommit; newer = $newer }
 }
 switch ($Action) {
-  # ---- pack -Model <id, name or .gguf>: an inferzero package of a MoE model (serverz --pack): the non-expert weights
-  #  and an expert file in %USERPROFILE%\.inferzero\zero\models\<name>, read by inferzero only; the original GGUF is no
+  # ---- pack -Model <id, name or .gguf>: a prometheus package of a MoE model (serverz --pack): the non-expert weights
+  #  and an expert file in %USERPROFILE%\.prometheus\zero\models\<name>, read by prometheus only; the original GGUF is no
   #  longer needed to run it. The model's projector (mmproj*.gguf) and MTP head file (mtp-*.gguf) next to it are copied
   #  into the package, so they stay when the original goes. remove-original -Model <.gguf>: deletes the original GGUF
   #  (every part; in the Hugging Face cache the blob it links to as well) once its package is complete.
@@ -932,7 +932,7 @@ switch ($Action) {
     }
     if ($copied.Count) { Say ("pack: copied into the package: " + ($copied -join ", ")) }
     & $toPackage
-    Say "pack: done. The original $src is no longer needed by inferzero (zero-server remove-original -Model `"$src`" deletes it; other programs cannot read the package)."
+    Say "pack: done. The original $src is no longer needed by prometheus (zero-server remove-original -Model `"$src`" deletes it; other programs cannot read the package)."
     return
   }
   { $_ -in "list", "ls" } {
@@ -955,7 +955,7 @@ switch ($Action) {
     return
   }
   "model-dirs" {
-    # (the folders searched for models besides the Hugging Face cache and .inferzero\models: model-dirs.txt, one a
+    # (the folders searched for models besides the Hugging Face cache and .prometheus\models: model-dirs.txt, one a
     #  line, '#' comments; serverz reads it, tools/server_catalog.h. 2026-11-23, #81: a D:\ai\models nobody could add)
     $f = Join-Path $stateDir "model-dirs.txt"
     $mdLines = @(if (Test-Path -LiteralPath $f) { Get-Content -Encoding UTF8 -LiteralPath $f | ForEach-Object { $_.TrimStart([char]0xFEFF) } })
@@ -994,7 +994,7 @@ switch ($Action) {
     $v = Get-Version
     if ($Check) { try { $v.update = Get-UpdateInfo $v } catch { $v.update = [ordered]@{ error = $_.Exception.Message } } }
     if ($Json) { Out-Json $v; return }
-    Write-Host "inferzero $($v.version)$(if ($v.commit -and $v.version -notmatch $v.commit) { ", commit $($v.commit)" })$(if ($v.built) { " ($($v.built))" })"
+    Write-Host "prometheus $($v.version)$(if ($v.commit -and $v.version -notmatch $v.commit) { ", commit $($v.commit)" })$(if ($v.built) { " ($($v.built))" })"
     Write-Host "  folder: $($v.folder)   bin\serverz.exe: $($v.serverz)"
     if ($v.update) {
       if ($v.update.error) { Write-Host "  could not ask GitHub: $($v.update.error)" }
@@ -1082,7 +1082,7 @@ switch ($Action) {
     $rep = New-Object System.Collections.Generic.List[object]
     function Add-Check([string]$what, [string]$state, [string]$text) { $rep.Add([pscustomobject]@{ check = $what; state = $state; text = $text }) }
     $v = Get-Version
-    Add-Check "package" "ok" "inferzero $($v.version)$(if ($v.commit) { ", commit $($v.commit)" }), folder $root"
+    Add-Check "package" "ok" "prometheus $($v.version)$(if ($v.commit) { ", commit $($v.commit)" }), folder $root"
     try { $os = Get-CimInstance Win32_OperatingSystem; Add-Check "windows" "ok" "$($os.Caption) build $($os.BuildNumber), $([math]::Round($os.TotalVisibleMemorySize / 1MB)) GB RAM ($([math]::Round($os.FreePhysicalMemory / 1MB, 1)) GB free)" } catch {}
     Add-Check "powershell" "ok" "$($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
     foreach ($n in "serverz", "runz", "transcribez", "zero_recorder", "clinfo") {
@@ -1165,7 +1165,7 @@ switch ($Action) {
       foreach ($e in $errs) { Add-Check "log" "warn" $e }
     }
     if ($Json) { Out-Json $rep.ToArray(); return }  # (@($rep) on a List: "Argument types do not match" in PowerShell 5.1)
-    Write-Host "inferzero doctor ($(Get-Date -Format 'yyyy-MM-dd HH:mm')): paste this into a GitHub issue"
+    Write-Host "prometheus doctor ($(Get-Date -Format 'yyyy-MM-dd HH:mm')): paste this into a GitHub issue"
     foreach ($r in $rep) {
       $c = switch ($r.state) { "FAIL" { "Red" } "warn" { "Yellow" } default { "Gray" } }
       Write-Host ("  {0,-5} {1,-14} {2}" -f $r.state, $r.check, $r.text) -ForegroundColor $c
@@ -1189,7 +1189,7 @@ switch ($Action) {
     }
     if ($id) {
       $p = Invoke-RestMethod "$base/props" -TimeoutSec 2
-      Say "inferzero server running on $base : model $id"
+      Say "prometheus server running on $base : model $id"
       if ($p.driver_warning) { Write-Host "  WARNING: $($p.driver_warning)" -ForegroundColor Yellow }  # (2026-11-20)
       if (Test-Path $lastFile) { Say ("  " + (Get-Content -Encoding UTF8 $lastFile -Raw).Trim()) }  # (also after switching in Pi)
       Say ("  " + ($p | ConvertTo-Json -Compress -Depth 3))
@@ -1200,7 +1200,7 @@ switch ($Action) {
         Say "  fast mode: on (-Fast; Flash Next; kept like -Npu, -Precise turns it off)"
       }
       if ((Test-Path $stateFile) -and ($c = (Get-Content -Encoding UTF8 $stateFile -Raw | ConvertFrom-Json).cmd)) { Say "  command: $c" }
-    } else { Say "inferzero server is not running." }
+    } else { Say "prometheus server is not running." }
     $files = @(Get-ChildItem $sessDir -Recurse -Filter *.arcs -ErrorAction SilentlyContinue)
     Say ("Saved conversations: {0} ({1:N1} GiB) in {2}" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1GB), $sessDir)
     return
@@ -1216,7 +1216,7 @@ switch ($Action) {
     Say ("Deleted {0} saved conversations ({1:N1} GiB)." -f $n, ($bytes / 1GB))
     return
   }
-  "stop" { if (-not (Stop-Arc)) { Say "inferzero server is not running." }; return }
+  "stop" { if (-not (Stop-Arc)) { Say "prometheus server is not running." }; return }
   "record" {
     $rec = Get-RecorderExe
     if (-not $rec) { throw "bin\zero_recorder.exe not found: build it with .\build.ps1 tools\zero_recorder.cpp (or run setup)" }
@@ -1406,7 +1406,7 @@ if ($MtpDrafts -gt 0) { $extra += @("--mtp-drafts", $MtpDrafts) }
 # fine-tuned variant the model list does not pair with one; -DFlash off: no drafter
 if ($DFlash -eq "off") { $extra += "--no-dflash" }
 elseif ($DFlash) {
-  # (an absolute path: the server starts in the inferzero folder, where a relative one would point elsewhere; and not
+  # (an absolute path: the server starts in the prometheus folder, where a relative one would point elsewhere; and not
   #  with -NoMtp, since a drafter turns speculative decoding on. Self audit 2026-11-08)
   if ($NoMtp) { throw "-DFlash with -NoMtp: a drafter means speculative decoding (use -DFlash off for none)" }
   if (-not (Test-Path -LiteralPath (Join-Path $DFlash "config.json"))) { throw "-DFlash: no config.json in $DFlash (give the drafter's snapshot folder)" }
@@ -1467,7 +1467,7 @@ if ($ExpertCacheGb -gt 0) { $extra += @("--expert-cache-gb", $ExpertCacheGb.ToSt
 elseif ($ExpertCachePct -gt 0) { $extra += @("--expert-cache-pct", $ExpertCachePct.ToString([Globalization.CultureInfo]::InvariantCulture)) }
 foreach ($fp in @(@("MtpModel", $MtpModel, "--mtp-model"), @("Mmproj", $Mmproj, "--mmproj"), @("LogFile", $LogFile, "--log-file"))) {
   if (-not $fp[1]) { continue }
-  # (absolute: the server starts in the inferzero folder; a log file need not exist yet, its folder must)
+  # (absolute: the server starts in the prometheus folder; a log file need not exist yet, its folder must)
   $fv = $(if ($fp[0] -eq "LogFile") { [IO.Path]::GetFullPath($fp[1]) } elseif (Test-Path -LiteralPath $fp[1] -PathType Leaf) { (Resolve-Path -LiteralPath $fp[1]).Path } else { throw "-$($fp[0]): no file $($fp[1])" })
   $extra += @($fp[2], "`"$fv`"")
 }
@@ -1590,7 +1590,7 @@ if ($running) {
 }
 elseif ($Action -eq "restart") { Stop-Arc | Out-Null }
 
-Say "Starting $(if ($NoStream) { 'inferzero (no SSD cache)' } else { 'inferzero' }): $($m.name) as $($m.alias), context $ctxArg, port $Port$(if ($useMtp) { ', speculative decoding' } elseif ($dspPath) { ', speculative decoding (DSpark, greedy requests)' })"
+Say "Starting $(if ($NoStream) { 'prometheus (no SSD cache)' } else { 'prometheus' }): $($m.name) as $($m.alias), context $ctxArg, port $Port$(if ($useMtp) { ', speculative decoding' } elseif ($dspPath) { ', speculative decoding (DSpark, greedy requests)' })"
 Say "  engine: $(Engine-Text $Engine ([bool]$m.moe))"
 if (-not $NoStream) {
   Say "  (MoE models: the first start writes the expert file next to a GGUF inside $stateDir, else to $stateDir\zero\models\<name>, 35B: 16 GB / ~2.5 min, Flash Next: 56 GB / ~9.5 min, once)"
@@ -1760,9 +1760,9 @@ if ($true) {
   # the engine's own lines: the expert cache (MoE) or that the model has no experts to stream
   # (the log's prefix, docs/logging.md: "2026-11-12 14:13:05.123 I ", or "I " without the time)
   $pre = '^(?:(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} )?[EWID] )?'
-  $zl = @(Get-Content -Encoding UTF8 $log -ErrorAction SilentlyContinue | Where-Object { $_ -match "$pre(?:arc)?inferzero: (expert cache|cache filled|expert file written|memory limit)" })
+  $zl = @(Get-Content -Encoding UTF8 $log -ErrorAction SilentlyContinue | Where-Object { $_ -match "$pre(?:arc)?prometheus: (expert cache|cache filled|expert file written|memory limit)" })
   if ($zl.Count) {
-    foreach ($l in $zl) { Say ("  " + ($l -replace "$pre(?:arc)?inferzero: ", "") -replace ", file .*$", "") }
+    foreach ($l in $zl) { Say ("  " + ($l -replace "$pre(?:arc)?prometheus: ", "") -replace ", file .*$", "") }
   } elseif (-not $NoStream) {
     Say "  dense model: no MoE experts, so no SSD cache"
   }

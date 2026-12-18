@@ -1,6 +1,6 @@
 // GGUF v3 reader: memory-maps the file and exposes metadata + tensor views. A split model (name-00001-of-0000N.gguf,
 // "split.count" > 1) is opened from its first part: the other parts are mapped too and their tensors added.
-// A tensor listed under "inferzero.virtual.*" (an inferzero package: the routed experts live in its own
+// A tensor listed under "inferzero.virtual.*" (a prometheus package: the routed experts live in its own
 // expert file) has its name, type and shape but no data (data == nullptr).
 #pragma once
 // (see enc_weight_bytes below: the encoders' GPU footprint for --ctx auto)
@@ -139,7 +139,7 @@ class GgufFile {
       // (a package or a GSQ conversion from before 2026-11-10, keyed arcinferzero.*: refused with the way out,
       //  not loaded without its experts' format or with experts that are not there)
       if (has("arcinferzero.package") || has("arcinferzero.expert_format") || has("arcinfer.expert_format"))
-        throw std::runtime_error("gguf: " + path + " was made before the project's rename (2026-11-10): its arcinferzero.* keys are no longer read. A package: delete its folder under %USERPROFILE%\\.inferzero\\zero\\models, then load the original GGUF, or make the package again with serverz --pack <the original GGUF>. A GSQ model: convert it again with bin\\convert_gsq.exe (setup -Models 35b-gsq does)");
+        throw std::runtime_error("gguf: " + path + " was made before the project's rename (2026-11-10): its arcinferzero.* keys are no longer read. A package: delete its folder under %USERPROFILE%\\.prometheus\\zero\\models, then load the original GGUF, or make the package again with serverz --pack <the original GGUF>. A GSQ model: convert it again with bin\\convert_gsq.exe (setup -Models 35b-gsq does)");
     } catch (...) {
       close();
       throw;
@@ -352,7 +352,7 @@ class GgufFile {
     views_.push_back(t);
     view_index_[t.name] = &views_.back();
   }
-  // tensors without data (inferzero packages): names, types and shapes from the metadata
+  // tensors without data (prometheus packages): names, types and shapes from the metadata
   // bytes of tensor t of a type with blk values per bytes-byte block: its shape must not overflow and must hold whole
   // blocks (a count that is not a multiple would undercount the bytes the kernels read)
   static uint64_t tensor_bytes(const GgufTensor& t, int blk, int bytes) {

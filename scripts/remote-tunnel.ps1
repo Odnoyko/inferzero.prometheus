@@ -55,7 +55,7 @@ try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1
     Write-Host "The server on port $Port reports: $($h.message)" -ForegroundColor Yellow
     exit 1
   } else {
-    Write-Host "No inferzero server answers on port $Port." -ForegroundColor Yellow
+    Write-Host "No prometheus server answers on port $Port." -ForegroundColor Yellow
     exit 1
   }
 }

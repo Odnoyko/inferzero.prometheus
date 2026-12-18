@@ -45,15 +45,15 @@ const gemm::AttnPlan& attn_plan() const {
     if (first || again) {
       const std::string at = again ? " (a shard of " + std::to_string(hpg) + " q heads a kv head)" : "";
       if (!env.plan.empty())
-        zlog::eprintf("inferzero: ARC_ATTN_PLAN=%s%s%s%s\n", env.plan.c_str(), at.c_str(), notes.empty() ? "" : ": ", notes.c_str());
+        zlog::eprintf("prometheus: ARC_ATTN_PLAN=%s%s%s%s\n", env.plan.c_str(), at.c_str(), notes.empty() ? "" : ": ", notes.c_str());
       else if (!notes.empty())
-        zlog::eprintf("inferzero: attention plan%s: %s\n", at.c_str(), notes.c_str());
+        zlog::eprintf("prometheus: attention plan%s: %s\n", at.c_str(), notes.c_str());
     }
     if (first) {
       // (the older switches, aliases of ARC_ATTN_PLAN's keys: one line each, they keep working)
-      if (env.qwen_ps_set) zlog::eprintf("inferzero: ARC_QWEN_PS is an alias of ARC_ATTN_PLAN's ps keys (ps,pns=,phg=,ptt=,ptpw=,from=)\n");
-      if (env.fx_wg_set) zlog::eprintf("inferzero: ARC_ATTN_FX_WG is an alias of ARC_ATTN_PLAN's keys nt=,nh=\n");
-      if (env.fa_gq_set) zlog::eprintf("inferzero: ARC_ATTN_FA_GQ is an alias of ARC_ATTN_PLAN's key gq=\n");
+      if (env.qwen_ps_set) zlog::eprintf("prometheus: ARC_QWEN_PS is an alias of ARC_ATTN_PLAN's ps keys (ps,pns=,phg=,ptt=,ptpw=,from=)\n");
+      if (env.fx_wg_set) zlog::eprintf("prometheus: ARC_ATTN_FX_WG is an alias of ARC_ATTN_PLAN's keys nt=,nh=\n");
+      if (env.fa_gq_set) zlog::eprintf("prometheus: ARC_ATTN_FA_GQ is an alias of ARC_ATTN_PLAN's key gq=\n");
     }
   }
   attn_hpg_.store(hpg, std::memory_order_release);
@@ -70,10 +70,10 @@ void attn_wg_drop(const char* key, const char* kern, int lsz, uint32_t limit) co
   std::lock_guard<std::mutex> g(mu);
   if (said.insert(kern).second) {
     if (limit)
-      zlog::eprintf("inferzero: ARC_ATTN_PLAN: %s left out: %s's work-group %d is past the driver's limit for it (%u)\n",
+      zlog::eprintf("prometheus: ARC_ATTN_PLAN: %s left out: %s's work-group %d is past the driver's limit for it (%u)\n",
                     key, kern, lsz, limit);
     else
-      zlog::eprintf("inferzero: ARC_ATTN_PLAN: %s left out: the driver refused %s's work-group %d\n", key, kern, lsz);
+      zlog::eprintf("prometheus: ARC_ATTN_PLAN: %s left out: the driver refused %s's work-group %d\n", key, kern, lsz);
   }
 }
 // attn_q8 (and its sparse masks' form) built with the plan's tokens a work-group: opts(tpw) gives its build options.

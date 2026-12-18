@@ -20,7 +20,7 @@
 # counts are printed, to add a row). The gap to the floor (a token) is printed too. A run that checked no model at all
 # (every model skipped: none found, or the GPU's name changed with a driver and no row matches) is NOTHING CHECKED and
 # fails, but with -AllowNone (a contributor's card that has no rows yet: its counts are printed to add them).
-# The runs see the defaults: the shell's ARC_*, INFERZERO_* and ZE_* variables are cleared for them (but ARC_DATA_DIR
+# The runs see the defaults: the shell's ARC_*, PROMETHEUS_* and ZE_* variables are cleared for them (but ARC_DATA_DIR
 # and ZE_AFFINITY_MASK) and put back after, as tests\gemm_golden.ps1 does. Windows PowerShell 5.1 and 7.
 param(
   [string[]]$Models = @(),
@@ -105,7 +105,7 @@ function Invoke-Runz([string[]]$a) {
 #  checked with the layer off and on, docs/plan-2026-11-30.md item 4)
 $keep = @("ARC_DATA_DIR", "ZE_AFFINITY_MASK", "ARC_GEMM_SHARED")
 $saved = @{}
-foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|INFERZERO_|ZE_)" })) {
+foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|PROMETHEUS_|ZE_)" })) {
   if ($keep -contains $v.Name) { continue }
   $saved[$v.Name] = $v.Value
   Remove-Item "Env:$($v.Name)"

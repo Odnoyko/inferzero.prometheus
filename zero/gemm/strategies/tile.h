@@ -10,7 +10,7 @@ int tile_cg_for(int N) const {
   static const int cg = [] {
     const int c = getenv("ARC_GEMM_CG") ? atoi(getenv("ARC_GEMM_CG")) : 1;
     if (c == 1 || c == 2 || c == 4) return c;
-    zlog::eprintf("inferzero: ARC_GEMM_CG=%d not supported (1, 2 or 4): 1\n", c);
+    zlog::eprintf("prometheus: ARC_GEMM_CG=%d not supported (1, 2 or 4): 1\n", c);
     return 1;
   }();
   // (asked for with ARC_GEMM_CG: on any GPU, the DP4a GEMM of iGPUs without the xe2_ switches too)

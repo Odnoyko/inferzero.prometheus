@@ -70,12 +70,12 @@ case "${CMD[*]}" in *"--fit"*) r=1;; *) r=0;; esac; ok $r "fit at its default ->
 
 # the unit carries the env options
 OPTC=([batch]=on)
-SERVICE_NAME=inferzero-opt-test; REPLACE_SERVICE=0; XDG_CONFIG_HOME="$T/cfg"; ROOT="$ROOTW"
+SERVICE_NAME=prometheus-opt-test; REPLACE_SERVICE=0; XDG_CONFIG_HOME="$T/cfg"; ROOT="$ROOTW"
 service_refused() { :; }
-service_unit() { printf '%s' "$T/cfg/systemd/user/inferzero-opt-test.service"; }
+service_unit() { printf '%s' "$T/cfg/systemd/user/prometheus-opt-test.service"; }
 server_cmd /m.gguf 0
 install_service > /dev/null 2>&1
-grep -q '^Environment="ARC_BATCH=64"' "$T/cfg/systemd/user/inferzero-opt-test.service"; ok $? "the unit has Environment=ARC_BATCH=64"
+grep -q '^Environment="ARC_BATCH=64"' "$T/cfg/systemd/user/prometheus-opt-test.service"; ok $? "the unit has Environment=ARC_BATCH=64"
 
 rm -rf "$T"
 echo "test_launcher_options: $pass passed, $fail failed"

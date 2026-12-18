@@ -10,7 +10,7 @@ bin/
 # Claude Code session files
 .claude/
 
-# Models and data that live outside the repository (Hugging Face cache, %USERPROFILE%\.inferzero)
+# Models and data that live outside the repository (Hugging Face cache, %USERPROFILE%\.prometheus)
 *.gguf
 *.experts
 *.lru
@@ -54,4 +54,4 @@ dist/
 bench/results/
 
 # the contributor kit's output (bench/contrib_kit.ps1 / .sh): attached to a GitHub issue, never committed
-inferzero-kit-*.txt
+prometheus-kit-*.txt

@@ -1,5 +1,5 @@
-// inferzero: the engine on the Level Zero runtime (zero/clrt.h); it began as a copy of the OpenCL engine's src/engine.h (removed 2026-10-20).
-// inferzero engine: Qwen3.5 / Qwen3.6 / Qwen3.8 dense (hybrid Gated DeltaNet + gated attention, GGUF arch
+// prometheus: the engine on the Level Zero runtime (zero/clrt.h); it began as a copy of the OpenCL engine's src/engine.h (removed 2026-10-20).
+// prometheus engine: Qwen3.5 / Qwen3.6 / Qwen3.8 dense (hybrid Gated DeltaNet + gated attention, GGUF arch
 // "qwen35"), their mixture-of-experts variant ("qwen35moe", GSQ 2-bit experts from tools/convert_gsq.py) and
 // Gemma 4 on Intel Xe-LPG integrated GPUs via OpenCL.
 //
@@ -149,7 +149,7 @@ struct EngineOptions {
                               // drafts instead of the MTP block (Qwen3.8 27B)
   bool mtp_block = true;      // with dflash: false = the MTP block is not loaded, DFlash2 drafts every step (--draft
                               // dflash); true = both, picked per step by how many DFlash2 drafts were taken
-  std::string kernel_dir = "zero/kernels";  // (inferzero: its own copy, with the -DXCACHE kernels)
+  std::string kernel_dir = "zero/kernels";  // (prometheus: its own copy, with the -DXCACHE kernels)
   bool dry = false;  // only add up the GPU memory a load takes (no allocations, uploads or kernels): --ctx auto
   // gemm_check's load (tools/gemm_check.cpp): the model's matrices are not uploaded, the rest as any load (buffers,
   // kernels, the memory plan's choices). Its checks run on matrices of their own, so a 16 GB card's room is not taken
@@ -157,7 +157,7 @@ struct EngineOptions {
   // that reaches one stops with its name (zrt::absent_buffer). A model with experts loads as before (Engine::init):
   // its expert checks run its own layers (router, shared expert), and its room is the expert cache's 1 GiB
   bool no_weights = false;
-  // inferzero expert streaming (standard-type MoE GGUFs): routed experts read from the SSD into an LRU cache on
+  // prometheus expert streaming (standard-type MoE GGUFs): routed experts read from the SSD into an LRU cache on
   // the GPU. Cache size: expert_cache_gb when > 0, else expert_cache_pct (0..100) of all experts when > 0, else
   // automatic: what is left after the rest of the model within the GPU's memory share less driver_slack().
   bool stream_experts = true;
@@ -758,7 +758,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     d.batch_def = moe ? 0 : d.batch_gpu;
     if (zrt::batch_env() >= 0 || d.batch_said == d.batch_def) return;
     d.batch_said = d.batch_def;
-    zlog::eprintf("inferzero: Alchemist on xe, a %s model: kernels %s (ARC_BATCH=%s to change it)\n",
+    zlog::eprintf("prometheus: Alchemist on xe, a %s model: kernels %s (ARC_BATCH=%s to change it)\n",
                   moe ? "MoE" : "dense",
                   moe ? "appended one by one" : ("recorded in lists of up to " + std::to_string(d.batch_gpu)).c_str(),
                   moe ? "64" : "0");
@@ -789,12 +789,12 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     if (opt.tp_size > 1) tp_setup();  // (this shard's heads and columns: engine_tp_shard.h)
     // (MoE, Qwen3.6 35B: 1 and 2 drafts equally fast, 20.2 vs 20.3 tok/s; 1 keeps one DeltaNet state copy less)
-    // (measured on inferzero, server answers at temperature 0, 2026-10-16: 35B 1 -> 3 drafts 23.9 -> 26.1 tok/s,
+    // (measured on prometheus, server answers at temperature 0, 2026-10-16: 35B 1 -> 3 drafts 23.9 -> 26.1 tok/s,
     //  4B 2 -> 3 22.9 -> 24.8; 9B 2 and 3 alike (15.8 / 15.6); 27B 3 = 5 = 7; Gemma's drafter unchanged at 2)
     if (!opt.dflash.empty()) opt.mtp = true;
     // (earlier layer-split stages keep mtp_block = false with no drafter so only pp_last() loads the MTP block)
     if (!opt.mtp_block && opt.dflash.empty() && pp_last()) {  // (no drafter to draft instead)
-      if (opt.mtp) zlog::eprintf("inferzero: --draft dflash without a DFlash2 drafter: the MTP block drafts\n");
+      if (opt.mtp) zlog::eprintf("prometheus: --draft dflash without a DFlash2 drafter: the MTP block drafts\n");
       opt.mtp_block = true;
     }
     if (!opt.dspark.empty() && !hp.inkling)  // (the DSpark drafter is Inkling 2's: loaded only there)
@@ -804,7 +804,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     plan_weights();
     stream_ = hp.moe_std && opt.stream_experts && !getenv("ARC_ZERO_NO_STREAM");
     if (f_.has("inferzero.package") && !stream_)  // (a package keeps its experts only in the expert file)
-      throw std::runtime_error("this is an inferzero package: it runs with expert streaming only (no --no-stream)");
+      throw std::runtime_error("this is a prometheus package: it runs with expert streaming only (no --no-stream)");
     if (stream_ && !opt.dry) {
       open_experts();
       xcpu_report();  // (#146: the MoE layers ARC_XCPU cannot take, named once)
@@ -851,7 +851,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     //  2026-11-08, ~0.35 GB on the 27B)
     p140_ = p140_wanted();  // (the Arc 140T preset, zero/xe2/engine_xe2.h: it needs H8)
     if (!p140_ && p140_off_resident() && !opt.dry)  // (why it is off where it would apply: issue #35, an A770's 4B)
-      zlog::eprintf("inferzero: XMX + H8 preset off: the decoded weights fit and stay resident (--budget %.0f GB); "
+      zlog::eprintf("prometheus: XMX + H8 preset off: the decoded weights fit and stay resident (--budget %.0f GB); "
                     "--budget 0 decodes them just in time and turns it on\n", opt.w8_budget_gb);
     h8_auto_ = !p140_ && h8_auto_wanted();  // (H8 by default on discrete cards: zero/xe2/engine_xe2.h)
     // (replay, the generation steps from recorded mutable command lists, was removed on 2026-12-05 (the user): neutral
@@ -860,14 +860,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (getenv("ARC_REPLAY")) {
       static std::once_flag said;
       std::call_once(said, [] {
-        zlog::eprintf("inferzero: ARC_REPLAY: replay was removed on 2026-12-05 (it measured slower than the immediate "
+        zlog::eprintf("prometheus: ARC_REPLAY: replay was removed on 2026-12-05 (it measured slower than the immediate "
                       "list); ignored\n");
       });
     }
     if (getenv("ARC_REPLAY_PROBE")) {
       static std::once_flag said;
       std::call_once(said, [] {
-        zlog::eprintf("inferzero: ARC_REPLAY_PROBE: replay was removed on 2026-12-05; ignored (ARC_LAUNCH_STATS=1 "
+        zlog::eprintf("prometheus: ARC_REPLAY_PROBE: replay was removed on 2026-12-05; ignored (ARC_LAUNCH_STATS=1 "
                       "gives its GPU idle time after host waits)\n");
       });
     }
@@ -887,7 +887,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     const bool sg8_igpu = cl_.sg8 && zrt::integrated();
     if (!opt.dry && cl_.xmx && sg8_igpu && !xmx_force && !p140_ && !getenv("ARC_XMX_TRY")) {
       if (first_for_device("xmx_off8"))
-        zlog::eprintf("inferzero: XMX off on this 8-lane GPU (slower than DP4a on a 140T); ARC_XMX_FORCE=1 to try it\n");
+        zlog::eprintf("prometheus: XMX off on this 8-lane GPU (slower than DP4a on a 140T); ARC_XMX_FORCE=1 to try it\n");
     }
     if (!opt.dry && ((cl_.xmx && (!sg8_igpu || xmx_force || p140_)) || getenv("ARC_XMX_TRY"))) {  // (ARC_XMX_TRY=1: the check on any GPU, tests)
       // (the switches of zero/xe2/engine_xe2.h, before the check so it covers them: every GPU that offers XMX, discrete
@@ -920,14 +920,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
           x2d_ = x2d_wanted();
           xmx_known = xmx_check() ? 1 : 0;
           if (x2d_ && !xmx_known && !xmx_slow_) {
-            zlog::eprintf("inferzero: 2D block loads (ARC_GEMM_2D) do not build or differ: not used\n");
+            zlog::eprintf("prometheus: 2D block loads (ARC_GEMM_2D) do not build or differ: not used\n");
             x2d_ = false;
             xmx_known = xmx_check() ? 1 : 0;
           }
           x2d_known = x2d_ && xmx_known ? 1 : 0;
           slow_known = xmx_slow_ ? 1 : 0;
           kn.q8 = moe_q8_xmx_ok_, kn.situ = moe_situ_xmx_ok_, kn.x8 = moe_x8_ok_, kn.xw8 = moe_xw8_ok_;
-          if (xmx_known) zlog::eprintf("inferzero: XMX on for the prompt GEMMs (results checked against DP4a)%s\n",
+          if (xmx_known) zlog::eprintf("prometheus: XMX on for the prompt GEMMs (results checked against DP4a)%s\n",
                                  x2d_known ? ", with 2D block loads" : "");
         }
         got = kn;
@@ -947,7 +947,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
           for (const auto& n : {std::make_pair(x8, "ARC_MOE_X8"), std::make_pair(xw8, "ARC_MOE_XW8"),
                                 std::make_pair(rg, "ARC_MOE_RG_XMX")})
             if (n.first) names += std::string(names.empty() ? "" : " and ") + n.second;
-          zlog::eprintf("inferzero: %s set but not used: XMX is off on this GPU (%s)\n", names.c_str(),
+          zlog::eprintf("prometheus: %s set but not used: XMX is off on this GPU (%s)\n", names.c_str(),
                         got.slow ? "the start-up speed check chose DP4a; ARC_XMX_FORCE=1 forces XMX, which also puts the "
                                    "dense prompt GEMMs on it, where the check found it slower"
                                  : "its kernels do not build or differ from DP4a");
@@ -984,7 +984,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       auto it = h8_known.find(key);
       if (it == h8_known.end()) it = h8_known.emplace(key, xmx_check(1)).first;
       if (!it->second) {
-        zlog::eprintf("inferzero: the H8 XMX kernels differ from DP4a or do not build: H8 off, XMX kept (please report)\n");
+        zlog::eprintf("prometheus: the H8 XMX kernels differ from DP4a or do not build: H8 off, XMX kept (please report)\n");
         p140_ = false;
         h8_auto_ = false;
         h8_ = false;
@@ -1011,7 +1011,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     }
     if (p140_ && first_for_device("p140")) {
       const bool res = p140_res_;
-      zlog::eprintf("inferzero: XMX + H8 preset (Arc 140T, A-series): for prompt chunks of %d+ tokens, %s DP4a below "
+      zlog::eprintf("prometheus: XMX + H8 preset (Arc 140T, A-series): for prompt chunks of %d+ tokens, %s DP4a below "
                     "(ARC_140T=0: off)\n",
                     p140_min(res), res ? "resident" : "just-in-time");
     }
@@ -1036,20 +1036,20 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       load_weights();
       leave_out_ = false;
       if (hc_rows_n_[0] + hc_rows_n_[1] + hc_rows_n_[2] + hc_rows_n_[3] + hc_rows_n_[4] && !opt.dry)
-        LOG_INF("inferzero: HC mixer matrices: %d as Q8_0, %d as Q8 with Q6_K's scales, %d as BF16, %d as f32 "
+        LOG_INF("prometheus: HC mixer matrices: %d as Q8_0, %d as Q8 with Q6_K's scales, %d as BF16, %d as f32 "
                 "(the Q8 forms by default; ARC_HC_Q8EXACT=0 would load f32)\n", hc_rows_n_[0], hc_rows_n_[1],
                 hc_rows_n_[2], hc_rows_n_[3]);
       if (hc_exact4_n_ && !opt.dry)
-        LOG_INF("inferzero: %d HC matrices in exact packed Q4_K, f32 activations and sums\n", hc_exact4_n_);
+        LOG_INF("prometheus: %d HC matrices in exact packed Q4_K, f32 activations and sums\n", hc_exact4_n_);
       if (hc_rows_n_[4] && !opt.dry)
-        LOG_INF("inferzero: %d HC mixer matrices requantized to Q8_0 (%s)\n", hc_rows_n_[4],
+        LOG_INF("prometheus: %d HC mixer matrices requantized to Q8_0 (%s)\n", hc_rows_n_[4],
                 hc_f32_rows_refused() ? "Arc 140T / 130T workaround, #127" : "ARC_HC_Q4_UP=1, lossy");
       if (ple_file_n_ && !opt.dry)
-        LOG_INF("inferzero: %d PLE matrices as the file's own weights, not precise mode's f32 rows (the Arc 140T / "
+        LOG_INF("prometheus: %d PLE matrices as the file's own weights, not precise mode's f32 rows (the Arc 140T / "
                 "130T: f32 rows lost the GPU in hc_gemm_f32, #127)\n", ple_file_n_);
       tp_loaded();  // (a split model: the host copies of its cut tensors freed)
       if (host_bytes_ && !opt.dry)
-        zlog::eprintf("inferzero: %.2f GiB of the weights in host memory (outside the GPU share); prompt chunks of %d, "
+        zlog::eprintf("prometheus: %.2f GiB of the weights in host memory (outside the GPU share); prompt chunks of %d, "
                         "sliding-window rings of %d rows; their one-token GEMVs %s\n", host_bytes_ / 1073741824.0, max_chunk,
                 std::min(ctx, (hp.n_swa + max_chunk + swa_margin() + 255) / 256 * 256), host_gemv_note().c_str());
       if (!opt.dry) loadp::step(loadp::st().what, total, total);
@@ -1131,7 +1131,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
                  mine > 0 ? 100.0 * std::min(1.0, xc_->cache_bytes / mine) : 0.0, xc_->st.ram_capacity() / GiB);
         x = b;
       }
-      zlog::eprintf("inferzero: stage of layers %d-%d: %.2f GiB on its GPU, context %d tokens (%.2f GiB)%s%s\n",
+      zlog::eprintf("prometheus: stage of layers %d-%d: %.2f GiB on its GPU, context %d tokens (%.2f GiB)%s%s\n",
                     std::max(0, opt.pp_begin), (opt.pp_end < 0 ? hp.n_layer : opt.pp_end) - 1, gpu_bytes / GiB, ctx,
                     ctx_bytes(ctx) / GiB, x.c_str(),
                     host_weight_bytes() ? (", " + std::to_string(host_weight_bytes() >> 20) + " MiB of weights in host memory").c_str() : "");
@@ -1143,7 +1143,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     // (said with where it lives and why, as the server's line for a fully resident copy: a large copy on an iGPU is
     //  the system's RAM, never silent, the user, 2026-12-02: "user must be aware of this")
     if (w8_part_n_ > 0)
-      zlog::eprintf("inferzero: W8 resident for faster prompts: %d layer matrices keep their decoded copy, %.2f GiB of %s "
+      zlog::eprintf("prometheus: W8 resident for faster prompts: %d layer matrices keep their decoded copy, %.2f GiB of %s "
                     "(a speed choice, not a leak; ARC_W8_PARTIAL_GB=0 frees it); the rest are decoded just in time\n",
                     w8_part_n_, w8_part_bytes_ / 1073741824.0,
                     zrt::integrated() ? "system RAM (the GPU's share)" : "GPU memory");

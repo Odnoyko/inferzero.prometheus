@@ -1,4 +1,4 @@
-# Extracts the IQ codebook tables from ggml-common.h into a standalone C++ header for inferzero (src/iq_tables.h).
+# Extracts the IQ codebook tables from ggml-common.h into a standalone C++ header for prometheus (src/iq_tables.h).
 # The PowerShell port of the former gen_tables.py (2026-11-21, the user: no Python in the repository); the same
 # output byte for byte. Windows PowerShell 5.1 or 7.
 #   powershell -File tools\gen_tables.ps1 <ggml-common.h> src\iq_tables.h

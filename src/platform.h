@@ -971,7 +971,7 @@ inline int physical_cores() {
 
 // The user's home folder, absolute: %USERPROFILE% on Windows, $HOME on Linux, and where that is unset or empty the
 // account's own (Linux: the password database, getpwuid; Windows: the known Profile folder). nullptr only when none
-// is found. (2026-11-23: a B580 under CachyOS started without HOME put the data folder at "./.inferzero", relative to
+// is found. (2026-11-23: a B580 under CachyOS started without HOME put the data folder at "./.prometheus", relative to
 // wherever serverz started: the kernel cache, the logs and the GPU hang marker split over folders)
 inline bool& home_fallback() { static bool f = false; return f; }  // (true: the variable was missing, the account's used)
 inline std::string path_utf8(const std::filesystem::path& p) {

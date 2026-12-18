@@ -5,7 +5,7 @@
 //   bin\gpu_bench.exe [--seconds 1.5] [--out DIR] [--no-html]
 //   bin\gpu_bench.exe --page [--out DIR]       only the page again, from the results in DIR
 //   bin\gpu_bench.exe --gemv-layout [--row-bytes 2048]   only the one-token GEMV's reads, in two layouts (K_GVL)
-// Writes DIR\<gpu>.json and DIR\gpu-benchmark.html (default DIR: %USERPROFILE%\.inferzero\bench\gpu): the page shows
+// Writes DIR\<gpu>.json and DIR\gpu-benchmark.html (default DIR: %USERPROFILE%\.prometheus\bench\gpu): the page shows
 // every result in DIR side by side, so results from other machines (their .json) dropped there are compared too.
 //
 // Each compute test keeps 8-16 independent accumulators in registers and repeats one instruction on them: no memory
@@ -341,7 +341,7 @@ h2{font-size:18px;margin:26px 0 10px}.grid{display:grid;grid-template-columns:re
 .notes pre{margin:0;padding:12px 14px;font:13px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap}
 </style></head><body><main>
 <h1>GPU benchmark</h1>
-<p class="sub">Measured by <code>bin\gpu_bench.exe</code> (inferzero) next to each GPU's figures on paper: its EUs x maximum clock x
+<p class="sub">Measured by <code>bin\gpu_bench.exe</code> (prometheus) next to each GPU's figures on paper: its EUs x maximum clock x
 the per-EU rate of its kind (the rates behind Intel's numbers). A multiply-add counts as two operations. Every result
 file (<code>.json</code>) in this folder is shown.</p>
 <div class="tbl"><table id="cmp"></table></div>

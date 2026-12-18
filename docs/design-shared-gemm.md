@@ -4,7 +4,7 @@ Status: draft for the user's review (2026-11-24). Nothing is built yet.
 
 ## 1. Why
 
-Every matrix product in inferzero picks its own kernel today:
+Every matrix product in prometheus picks its own kernel today:
 - dense layers through `matmul` / `matmul1` (engine.h:1392, 1525);
 - MoE experts through `layer_moe` (engine_moe.h:8);
 - audio, vision and Whisper through wrappers of their own;
@@ -36,7 +36,7 @@ Goals:
 
 Non-goals:
 - No change of numbers during the migration. New kernels come after it, each behind the layer.
-- Not a general BLAS. It covers the products inferzero has: int8 activations against GGUF weight types, plus the f16 / f32 / bf16 products that exist today.
+- Not a general BLAS. It covers the products prometheus has: int8 activations against GGUF weight types, plus the f16 / f32 / bf16 products that exist today.
 - Attention, DeltaNet, Inkling's controller and other non-GEMM kernels stay where they are.
 
 ### 2a. Checkpoints: where the layer must show it pays
@@ -240,7 +240,7 @@ The tuning cache (below) only picks among the catalog's few candidates for that 
 The order of the decision:
 1. **Rules and the model.** The architecture's catalog entries that match the shape class and type, ranked by each entry's fitted model as oneDNN's evaluator does: waves of hardware threads (full and partial) against the GPU's capacity, a fixed cost, and the choice of k-slicing for exact strategies that allow it. For an unknown architecture, the supported strategies in an order set by traits. The shape classes: T = 1, T 2-8, T 9-255, T ≥ 256, and expert tiles by tile count.
 2. **Presets** (3.2), if one matches.
-3. **The tuning cache.** For prompt shapes, the fastest of a few candidate tilings is measured on first use. It's saved in `%USERPROFILE%\.inferzero\tune\<device uuid>-<driver>.txt`, next to the kernel cache. Only exact candidates are tuned, so tuning never changes a result, only the speed. It starts opt-in (`ARC_GEMM_TUNE=1`) and becomes the default once contributors' cards show it is stable.
+3. **The tuning cache.** For prompt shapes, the fastest of a few candidate tilings is measured on first use. It's saved in `%USERPROFILE%\.prometheus\tune\<device uuid>-<driver>.txt`, next to the kernel cache. Only exact candidates are tuned, so tuning never changes a result, only the speed. It starts opt-in (`ARC_GEMM_TUNE=1`) and becomes the default once contributors' cards show it is stable.
 
 **What is tuned covers every model's shapes and every exact form** (the user, 2026-12-02: Inkling on XMX everywhere
 with its KL where it is, "we need to pick the fastest tile and workgroup etc"):
@@ -615,7 +615,7 @@ So fusion can't be a fixed property of the code. The same fusion helps one archi
 
 ### 3.12 Fusion compiled at run time (JIT)
 
-Kernels are already compiled at run time: OpenCL C through the driver, with `-D` options, cached in `%USERPROFILE%\.inferzero\kernels` (zero/clrt.h). So fused kernels can be generated for each layer chain when a model loads, instead of being written by hand for each combination. This section makes fusion the center of the design: the GEMM is one stage of a generated kernel, not a fixed kernel with switches.
+Kernels are already compiled at run time: OpenCL C through the driver, with `-D` options, cached in `%USERPROFILE%\.prometheus\kernels` (zero/clrt.h). So fused kernels can be generated for each layer chain when a model loads, instead of being written by hand for each combination. This section makes fusion the center of the design: the GEMM is one stage of a generated kernel, not a fixed kernel with switches.
 
 **1. The layer chain (a small graph).** Each model file describes its layers as a chain of steps, once:
 

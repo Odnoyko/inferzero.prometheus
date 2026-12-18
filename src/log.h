@@ -115,7 +115,7 @@ inline void emit(int lvl, const char* s, size_t n) noexcept {
   }
   if (locked) mu().unlock();
 }
-// an old call's line: E / W when it says so at its start, after a tag such as "inferzero: " or "whisper: "
+// an old call's line: E / W when it says so at its start, after a tag such as "prometheus: " or "whisper: "
 inline int guess(const char* s, size_t n) noexcept {
   size_t k = 0;  // (past a tag: up to 24 letters, digits, '-', '_', ' ' or '.', then ": ")
   for (size_t i = 0; i < n && i < 26; ++i) {

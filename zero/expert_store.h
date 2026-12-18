@@ -1,7 +1,7 @@
-// inferzero: the routed experts of a MoE GGUF in a file of their own on the SSD, laid out for streaming:
-//   <gguf name>-<fingerprint>.experts next to the GGUF when it is inside %USERPROFILE%\.inferzero, else in
-//   %USERPROFILE%\.inferzero\zero\models\<gguf name>\ (open_or_build; before 2026-11-09 all in ...\zero\)
-// Every (layer, expert) is one record: its gate, up and down rows one after the other in the GPU raw form inferzero
+// prometheus: the routed experts of a MoE GGUF in a file of their own on the SSD, laid out for streaming:
+//   <gguf name>-<fingerprint>.experts next to the GGUF when it is inside %USERPROFILE%\.prometheus, else in
+//   %USERPROFILE%\.prometheus\zero\models\<gguf name>\ (open_or_build; before 2026-11-09 all in ...\zero\)
+// Every (layer, expert) is one record: its gate, up and down rows one after the other in the GPU raw form prometheus
 // uploads (src/quants.h gpu_raw_sb: regrouped / padded superblocks), the record padded to a multiple of 4 KB, so one
 // unbuffered read (FILE_FLAG_NO_BUFFERING: no Windows file cache in RAM) brings a whole expert, ready for the GPU.
 // The file is made from the GGUF when missing or when it does not match the GGUF (size, time, name: the fingerprint),
@@ -46,16 +46,16 @@ extern "C" inline void xbuild_on_signal(int sig) { g_xbuild_sig.store(sig); }
 //  line says a removal only when one happened)
 inline void drop_stale_tmp(const std::string& tmp, const plat::BuildLock& lock) {
   if (!lock.held())
-    throw std::runtime_error("another inferzero is writing " + tmp + " now: wait for it to finish, or stop it");
+    throw std::runtime_error("another prometheus is writing " + tmp + " now: wait for it to finish, or stop it");
   std::error_code e;
   const auto st = std::filesystem::status(std::filesystem::path(tmp), e);
   if (e || !std::filesystem::is_regular_file(st)) return;
   const uintmax_t n = std::filesystem::file_size(std::filesystem::path(tmp), e);
   const double gb = e ? 0.0 : n / 1e9;
   if (std::filesystem::remove(std::filesystem::path(tmp), e) && !e)
-    zlog::eprintf("inferzero: removed %s (%.1f GB) left by an earlier build that did not finish\n", tmp.c_str(), gb);
+    zlog::eprintf("prometheus: removed %s (%.1f GB) left by an earlier build that did not finish\n", tmp.c_str(), gb);
   else
-    zlog::eprintf("inferzero: could not remove %s (%.1f GB) left by an earlier build: %s\n", tmp.c_str(), gb,
+    zlog::eprintf("prometheus: could not remove %s (%.1f GB) left by an earlier build: %s\n", tmp.c_str(), gb,
                   e.message().c_str());
 }
 // Refuses to start writing `bytes` next to `path` when its drive has less free (plus 256 MB of room): a full disk
@@ -116,13 +116,13 @@ struct BuildWatch {
         const auto idle = std::chrono::steady_clock::now() - since;
         if (!said && idle >= std::chrono::seconds(lim)) {
           said = true;
-          LOG_ERR("inferzero: writing %s: no data read from %s for %d s (%s). The drive has stopped answering; some "
+          LOG_ERR("prometheus: writing %s: no data read from %s for %d s (%s). The drive has stopped answering; some "
                   "drives hang under this many random reads. Stopping; copy the model to an internal SSD and start "
                   "again (ARC_XBUILD_STALL_S=N waits N seconds, 0 forever)\n", what.c_str(), dname, lim, source.c_str());
           g_xbuild_stall.store(true);  // (the build's next check throws: XBuildStopGuard::check)
         }
         if (idle < std::chrono::seconds(3 * lim)) continue;
-        LOG_ERR("inferzero: the read from %s has not returned for %d s: ending the process (code 4)\n", dname, 3 * lim);
+        LOG_ERR("prometheus: the read from %s has not returned for %d s: ending the process (code 4)\n", dname, 3 * lim);
         std::error_code ec;
         std::filesystem::remove(tmp, ec);  // (it may still be open: then the next start removes it, S7)
         fflush(nullptr);
@@ -193,7 +193,7 @@ inline void copy_mapped(const GgufFile& f, void* dst, const uint8_t* src, size_t
   if (!f.locate(src, n, file, off))
     throw std::runtime_error(std::string("a page of the model could not be read while writing ") + what);
   for (int t = 1; t <= 3; ++t) {
-    zlog::eprintf("inferzero: a page of %s at %.2f GB could not be read through the mapping: reading it again (try %d "
+    zlog::eprintf("prometheus: a page of %s at %.2f GB could not be read through the mapping: reading it again (try %d "
                   "of 3)\n", file.c_str(), off / 1e9, t);
     if (plat::read_file_at(file, off, dst, n)) return;
     std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -270,7 +270,7 @@ struct ExpertStore {
 
   // Where the engine keeps a GGUF's expert file `file` (2026-11-09; before, every one went loose into zero\, and a
   // deleted GGUF's stayed there unnoticed: a Gemma 4 26B's 12.3 GB):
-  //   a GGUF inside the data folder (%USERPROFILE%\.inferzero\models, zero\models): next to it, so deleting the
+  //   a GGUF inside the data folder (%USERPROFILE%\.prometheus\models, zero\models): next to it, so deleting the
   //     model's file or folder is where its expert file is too;
   //   a GGUF elsewhere (the Hugging Face cache, another drive, which the engine does not write into):
   //     zero\models\<name>\, a folder of its own, with source.txt naming the GGUF (see note_orphans).
@@ -299,7 +299,7 @@ struct ExpertStore {
       if (!e2) {
         const std::string lru_old = old_path.substr(0, old_path.size() - 8) + ".lru";
         if (fs::exists(lru_old, ec)) fs::rename(lru_old, path.substr(0, path.size() - 8) + ".lru", ec);
-        zlog::eprintf("inferzero: the expert file %s moved to %s\n", old_path.c_str(), path.c_str());
+        zlog::eprintf("prometheus: the expert file %s moved to %s\n", old_path.c_str(), path.c_str());
       } else {
         path = old_path;  // (could not move it: used where it is)
       }
@@ -312,7 +312,7 @@ struct ExpertStore {
       src_txt.flush();
       // (B5, 2026-11-21: checked. The expert file is fine without it; only the cleanup of orphaned folders reads it)
       if (!src_txt)
-        LOG_WRN("inferzero: could not write %s (a full disk or no permission): the expert file is fine, but this "
+        LOG_WRN("prometheus: could not write %s (a full disk or no permission): the expert file is fine, but this "
                 "folder will not be recognized as belonging to its GGUF when cleaning up\n",
                 (own_dir / "source.txt").string().c_str());
     }
@@ -349,7 +349,7 @@ struct ExpertStore {
           const double d_old = std::chrono::duration<double>(age).count() / 86400.0;
           const fs::path tmp = f.path().parent_path() / n.substr(0, n.size() - 5);
           if (e3 || d_old < days || !fs::exists(tmp, e3)) continue;
-          zlog::eprintf("inferzero: %s (%.1f GB) is an expert file's build stopped %.0f days ago: it goes on when %s "
+          zlog::eprintf("prometheus: %s (%.1f GB) is an expert file's build stopped %.0f days ago: it goes on when %s "
                         "loads again; delete it and %s to free the space\n", tmp.string().c_str(),
                         fs::file_size(tmp, e3) / 1e9, d_old, src.c_str(), f.path().filename().string().c_str());
         }
@@ -361,13 +361,13 @@ struct ExpertStore {
         std::error_code e3;
         if (f.is_regular_file(e3)) bytes += f.file_size(e3);
       }
-      zlog::eprintf("inferzero: %s (%.1f GB) holds the expert file of %s, which no longer exists: the folder can be deleted\n",
+      zlog::eprintf("prometheus: %s (%.1f GB) holds the expert file of %s, which no longer exists: the folder can be deleted\n",
               d.path().string().c_str(), bytes / 1e9, src.c_str());
     }
     for (const auto& f : fs::directory_iterator(fs::path(app_dir()) / "zero", ec)) {
       std::error_code e2;
       if (f.is_regular_file(e2) && f.path().extension() == ".experts")
-        zlog::eprintf("inferzero: %s (%.1f GB): an expert file from before 2026-11-09; it moves next to its model when "
+        zlog::eprintf("prometheus: %s (%.1f GB): an expert file from before 2026-11-09; it moves next to its model when "
                         "that is loaded, and can be deleted if that model is gone\n",
                 f.path().string().c_str(), f.file_size(e2) / 1e9);
     }
@@ -451,7 +451,7 @@ struct ExpertStore {
           const std::string lru = def_path.substr(0, def_path.size() - 8) + ".lru";
           std::error_code ec2;
           if (fs::exists(lru, ec2)) fs::rename(lru, fixed_path.substr(0, fixed_path.size() - 8) + ".lru", ec2);
-          zlog::eprintf("inferzero: the expert file %s moved into the package\n", def_path.c_str());
+          zlog::eprintf("prometheus: the expert file %s moved into the package\n", def_path.c_str());
         }
       }
       path = fixed_path;
@@ -869,7 +869,7 @@ struct ExpertStore {
     struct Close { FILE* f; ~Close() { fclose(f); } } cf{f};
     uint32_t mark[2] = {0, 0};
     if (fseek(f, (long)sums_at(), SEEK_SET) != 0 || fread(mark, 4, 2, f) != 2 || mark[0] != kSumsMagic) {
-      zlog::eprintf("inferzero: %s has no layer checksums (written before 2026-11-21): not checked\n", path.c_str());
+      zlog::eprintf("prometheus: %s has no layer checksums (written before 2026-11-21): not checked\n", path.c_str());
       return;
     }
     std::vector<uint64_t> want(layers.size());
@@ -897,7 +897,7 @@ struct ExpertStore {
                                  " is not what was written (delete it: the next load writes it again)");
       ++n_ok;
     }
-    zlog::eprintf("inferzero: %s%s: %zu layers checked, all as written (%.1f s)\n", path.c_str(),
+    zlog::eprintf("prometheus: %s%s: %zu layers checked, all as written (%.1f s)\n", path.c_str(),
                   just_built ? " read back" : "", n_ok, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
   }
   // S2: where a stopped build of this file goes on. rs holds {kResumeMagic, 1, fp, file_bytes, layers, next layer,
@@ -951,12 +951,12 @@ struct ExpertStore {
   void build(const GgufFile& f, const std::vector<std::string>& prefixes, uint64_t fp) {
     XBuildStopGuard stop_guard;  // (before the .tmp's owner: it unwinds after the .tmp is removed; D1)
     const auto t0 = std::chrono::steady_clock::now();
-    zlog::eprintf("inferzero: writing the expert file %s (%.1f GB, once per model)\n", path.c_str(), file_bytes / 1e9);
+    zlog::eprintf("prometheus: writing the expert file %s (%.1f GB, once per model)\n", path.c_str(), file_bytes / 1e9);
     const std::string tmp = path + ".tmp", rs = tmp + ".done";
     plat::KeepAwake awake;  // (S11: a laptop left alone slept mid-build)
     const plat::BuildLock lock(tmp + ".lock");  // (A9: held until the .tmp is renamed or removed below)
     if (!lock.held())
-      throw std::runtime_error("another inferzero is writing " + tmp + " now: wait for it to finish, or stop it");
+      throw std::runtime_error("another prometheus is writing " + tmp + " now: wait for it to finish, or stop it");
     // the header (+ layer table), padded to the first layer's offset
     uint64_t first = kAlign;
     for (auto& L : layers) if (L.rec) { first = L.off; break; }
@@ -995,7 +995,7 @@ struct ExpertStore {
         if (keep) {
           std::error_code e;
           const double gb = std::filesystem::file_size(path, e) / 1e9;
-          zlog::eprintf("%sinferzero: kept %s (%.1f GB) with its finished layers: the next start of this model goes on "
+          zlog::eprintf("%sprometheus: kept %s (%.1f GB) with its finished layers: the next start of this model goes on "
                         "from there; not loading it again? delete it and its .done file\n",
                         loadp::st().on ? "" : "\n", path.c_str(), e ? 0.0 : gb);  // (the tools' layer counter is a \r line)
           return;
@@ -1046,7 +1046,7 @@ struct ExpertStore {
       n_done += !prefixes[l].empty() && l < start_l;
     }
     if (resume)
-      zlog::eprintf("inferzero: going on with %s from layer %zu / %zu (%.1f of %.1f GB written before)\n", tmp.c_str(),
+      zlog::eprintf("prometheus: going on with %s from layer %zu / %zu (%.1f of %.1f GB written before)\n", tmp.c_str(),
                     n_done + 1, n_all, pos / 1e9, file_bytes / 1e9);
     for (size_t l = start_l; l < prefixes.size(); ++l) {
       if (prefixes[l].empty()) continue;
@@ -1116,7 +1116,7 @@ struct ExpertStore {
           pool_n ? (uint8_t*)plat::page_alloc(pool_n) : nullptr, pool_n};
       // (no room for the batch copy: the threads read the mapping as before, slower but the same bytes)
       const bool pool = pool_on && pb.p;
-      if (pool_on && !pb.p) zlog::eprintf("inferzero: no %.0f MB for the expert file's read buffer: reading in place\n", pool_n / 1e6);
+      if (pool_on && !pb.p) zlog::eprintf("prometheus: no %.0f MB for the expert file's read buffer: reading in place\n", pool_n / 1e6);
       if (pool) prefetch_batch(0);
       for (int e0 = 0; e0 < n_expert; e0 += G) {
         XBuildStopGuard::check("the expert file " + path, out.keep);

@@ -13,7 +13,7 @@ if (-not $files.Count) { $files = @(Get-ChildItem -Recurse -Filter *.ps1 | ForEa
 $bad = @()
 # (1) in each host: one process per host checks every file (about a second)
 #     (the check as a script file of its own: a -Command string lost its quotes on the way to the other host)
-$checkPs = Join-Path ([IO.Path]::GetTempPath()) ("inferzero-pscheck-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
+$checkPs = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-pscheck-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
 [IO.File]::WriteAllText($checkPs, 'foreach ($f in $args) { $err = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$err); foreach ($x in $err) { "$f line $($x.Extent.StartLineNumber): $($x.Message)" } }')
 $hosts = @(foreach ($h in "powershell", "pwsh") { if (Get-Command $h -ErrorAction SilentlyContinue) { $h } })
 try {

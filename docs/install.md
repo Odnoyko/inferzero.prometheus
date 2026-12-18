@@ -1,4 +1,4 @@
-# Installing inferzero
+# Installing prometheus
 
 (Moved from the README on 2026-10-31.)
 
@@ -9,12 +9,12 @@ If PowerShell refuses to run the scripts ("running scripts is disabled on this s
 
 ## Ready-to-use package (no compiler, no Python, no terminal)
 
-The package (`inferzero-<version>-win64.zip`, 9 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
+The package (`prometheus-<version>-win64.zip`, 9 MB, **download: https://github.com/rizagp/inferzero/releases/latest**)
 holds the programs already built (the test tools and the sources come in a second download, the kit,
-`inferzero-<version>-kit-win64.zip`, unpacked over the same folder: only needed to measure for us or to build). On a laptop with an Intel
+`prometheus-<version>-kit-win64.zip`, unpacked over the same folder: only needed to measure for us or to build). On a laptop with an Intel
 Core Ultra (Arc graphics) and Intel's graphics driver, nothing else is needed:
 
-1. Unpack the zip anywhere (right-click, "Extract All...", e.g. to `C:\inferzero`).
+1. Unpack the zip anywhere (right-click, "Extract All...", e.g. to `C:\prometheus`).
 2. Double-click `zero-launcher.cmd`. Windows may ask once whether to run it (the zip came from the internet: "More
    info", "Run anyway"); the launcher then unblocks its own files. A package from before the rename (up to
    2026.11.10.3, `arcinferzero-<version>-win64.zip`) has `arc-launcher.cmd` instead.
@@ -43,11 +43,11 @@ The headless server and a terminal launcher (no window), on Ubuntu 24.04 or newe
    compute runtime than Ubuntu 24.04 ships: Intel's packages (the `kobuk-team/intel-graphics` PPA their GPU pages
    point to), see [linux-port.md](linux-port.md).
 2. **Access to the GPU.** `sudo usermod -aG render $USER`, then log in again.
-3. **The package.** Download `inferzero-<version>-linux-x64.tar.gz` from the
+3. **The package.** Download `prometheus-<version>-linux-x64.tar.gz` from the
    [latest release](https://github.com/rizagp/inferzero/releases/latest), then:
    ```
-   tar -xzf inferzero-<version>-linux-x64.tar.gz
-   cd inferzero-<version>-linux-x64
+   tar -xzf prometheus-<version>-linux-x64.tar.gz
+   cd prometheus-<version>-linux-x64
    ./zero-launcher.sh --check
    ./zero-launcher.sh
    ```
@@ -59,11 +59,11 @@ The headless server and a terminal launcher (no window), on Ubuntu 24.04 or newe
    `.gguf` gets its DSpark drafter (`dspark-*.gguf`) when one is next to it or in its Hugging Face repository;
    `--dspark off` starts without it, `--dspark FILE` gives another one.
 5. **As a service:** `./zero-launcher.sh --model 4b --install-service` writes a systemd user unit
-   (`~/.config/systemd/user/inferzero.service`, with the cache variables you have set); then
-   `systemctl --user daemon-reload`, `systemctl --user enable inferzero`, `systemctl --user restart inferzero`; its
-   log: `journalctl --user -u inferzero -f`.
+   (`~/.config/systemd/user/prometheus.service`, with the cache variables you have set); then
+   `systemctl --user daemon-reload`, `systemctl --user enable prometheus`, `systemctl --user restart prometheus`; its
+   log: `journalctl --user -u prometheus -f`.
    An existing unit is left unchanged. For a separate test instance, pass
-   `--service-name inferzero-test` and use that name in the printed commands.
+   `--service-name prometheus-test` and use that name in the printed commands.
    Use `--replace-service` only when you intend to replace an existing unit;
    replacement swaps the unit file itself rather than writing through a symlink.
    The user service starts when its user manager starts. To start the manager at boot before you log in and keep it
@@ -77,16 +77,16 @@ The headless server and a terminal launcher (no window), on Ubuntu 24.04 or newe
    ```
    The web UI is then at `http://127.0.0.1:8090/`. `compose.yaml` sets the model (`MODEL: 4b`, a catalog key or a
    `.gguf` path), `GPUS`, `SERVER_ARGS`, and `OPTIONS`, the speed and accuracy options of [options.md](options.md) (e.g. `OPTIONS: "copy_draft,xcpu=off,budget=12"`; exactly these at each start, none kept). It passes `/dev/dri` through and mounts the Hugging Face cache and
-   `~/.inferzero` (compiled kernels, expert files) from the host, so models and kernels are not fetched or built
+   `~/.prometheus` (compiled kernels, expert files) from the host, so models and kernels are not fetched or built
    again. The container runs as root, so the files it writes there belong to root on the host. On Kubernetes,
    `docker/kubernetes.yaml` sets up a Deployment, a Service and a volume for the cache. The GPU comes from Intel's
    device plugin (`gpu.intel.com/i915`), and the image must be pushed to your own registry first (the file says
    how). Neither is tested yet: please report on GitHub how they run. If the GPU is not usable inside the
    container, `compose.yaml` has two commented lines to try: `ipc: host` first, `privileged: true` only if that is
    not enough (issue #40).
-   On Unraid there is also a community template, kept by catduckgnaf, not by this project: [the Inferzero
+   On Unraid there is also a community template, kept by catduckgnaf, not by this project: [the Prometheus
    template](https://github.com/catduckgnaf/catduck-unraid-templates/blob/main/templates/inferzero.xml) and [its setup
-   notes](https://github.com/catduckgnaf/catduck-unraid-templates#inferzero), with an image built from release
+   notes](https://github.com/catduckgnaf/catduck-unraid-templates#prometheus), with an image built from release
    2026.11.21.18 (issue #46). Its maintainer has started it on an Intel GPU host but not run a model with it yet.
 
 **The server hangs at startup on a card with no monitor, often one passed through to a VM** (#148, an Arc Pro B50 in a
@@ -126,7 +126,7 @@ projector; `35b-gsq` is converted by `bin\convert_gsq.exe`),
 and
 connects Pi (`zero-pi`, `zero-server`, Pi's model list with each model's context). Running it again only does what
 is missing: a model the server already finds (in the Hugging Face cache, as a package in
-`%USERPROFILE%\.inferzero\zero\models` or in a folder of `model-dirs.txt`, which `zero-server model-dirs -Add D:\ai\models` or the launcher's **More > Model folders...** adds) is not downloaded again. Double-clicked,
+`%USERPROFILE%\.prometheus\zero\models` or in a folder of `model-dirs.txt`, which `zero-server model-dirs -Add D:\ai\models` or the launcher's **More > Model folders...** adds) is not downloaded again. Double-clicked,
 its window stays open at the end so the result can be read; it ends with setup's exit code (1 when a step failed).
 Afterwards the easiest start is `zero-launcher.cmd` (see the package's steps above). Steps 1–10 describe the same by
 hand.
@@ -135,7 +135,7 @@ hand.
 
 AutoRound support (`setup -Models flash-ar4`, Intel's INT4 experts imported into a package) was removed on 2026-12-10:
 less code to keep. Use a GGUF of Flash Next instead (`setup -Models flash`). A package imported before, in
-`%USERPROFILE%\.inferzero\zero\models\Qwen3.8-Flash-Next-AutoRound-INT4\`, is listed as unsupported with this note
+`%USERPROFILE%\.prometheus\zero\models\Qwen3.8-Flash-Next-AutoRound-INT4\`, is listed as unsupported with this note
 and refused when loaded; its folder can be deleted.
 
 ## 1. Requirements
@@ -144,7 +144,7 @@ and refused when loaded; its folder can be deleted.
 |---|---|---|
 | OS | Windows 11, 64-bit | Windows 11 Home 25H2 (build 26200) |
 | GPU | Intel Core Ultra with Intel Arc integrated graphics: Meteor Lake / Arrow Lake (Xe-LPG), and Lunar Lake / Panther Lake (Xe2 / Xe3: the 8-lane kernels are built with 16 lanes there, and the prompt GEMMs use XMX after a start-up check; a user's Arc B390 runs the 27B's 4K prompt at 583-592 tok/s, the 35B's at 1,370). The engine needs OpenCL 3.0 with `cl_intel_subgroups` and `cl_khr_integer_dot_product` (DP4a). Discrete Arc cards work experimentally, one or several for one model (`--gpus N`): the B-series (B580, Pro B60, Pro B70) and the A-series (Alchemist: A770, A750, A580). A dense model that nearly fills a card keeps part of its weights in RAM (a B580 12 GB runs the 27B that way): [xe2-tuning.md](xe2-tuning.md), [multi-gpu.md](multi-gpu.md). The kernels are compiled through OpenCL, so a card OpenCL does not list (an eGPU without Resizable BAR, as a user reports) cannot run them unless another card of the same kind is listed. | Core Ultra 5 125H, Arc iGPU 112 EU; users: Arc Pro B60 x1-4, Pro B70, B580, A770 x1-2, Arc 140T, Arc B390 |
-| Memory | 16 GB works for the 4B / E4B models; 32 GB for the 12B–35B models and long contexts. The iGPU can use part of the RAM (`bin\clinfo.exe`, "global mem": set in Intel Graphics Software; 20.4 GiB of 32 GB on the test laptop now); inferzero uses all of it but 0.5 GiB for the driver, the rest of the RAM stays with Windows. Each model's context follows that setting. | 32 GB LPDDR5x-6400 |
+| Memory | 16 GB works for the 4B / E4B models; 32 GB for the 12B–35B models and long contexts. The iGPU can use part of the RAM (`bin\clinfo.exe`, "global mem": set in Intel Graphics Software; 20.4 GiB of 32 GB on the test laptop now); prometheus uses all of it but 0.5 GiB for the driver, the rest of the RAM stays with Windows. Each model's context follows that setting. | 32 GB LPDDR5x-6400 |
 | CPU | AVX2 (every Core Ultra has it; the build uses `/arch:AVX2`). On Linux, a CPU without AVX2 / FMA (Ivy Bridge, an older Xeon) runs a build made on it: `bash build.sh` builds for the CPU it runs on there (issue #50) | |
 | Graphics driver | Intel Arc & Iris Xe graphics driver (it contains the OpenCL runtime; nothing else to install) | 32.0.101.9033 |
 | Compiler | Visual Studio 2026 Build Tools with the **Desktop development with C++** workload (MSVC + Windows SDK); not for the ready-to-use package | VS Build Tools 18 |
@@ -156,7 +156,7 @@ and refused when loaded; its folder can be deleted.
 
 Install or update the Intel graphics driver from Intel's download center ("Intel Arc & Iris Xe Graphics - Windows")
 or with the Intel Driver & Support Assistant, then restart. The OpenCL runtime comes with the driver; there is no
-SDK to install: inferzero loads `OpenCL.dll` at run time and the driver compiles the kernels.
+SDK to install: prometheus loads `OpenCL.dll` at run time and the driver compiles the kernels.
 
 ## 3. Compiler
 
@@ -168,7 +168,7 @@ one, set `$env:ARC_VCVARS` to its `vcvars64.bat`.
 
 ## 4. Get the code
 
-Copy or clone the `inferzero` folder anywhere (the scripts find everything relative to their own location). It
+Copy or clone the `prometheus` folder anywhere (the scripts find everything relative to their own location). It
 already contains everything it needs to build (`third_party\` holds minja and nlohmann/json).
 
 ## 5. Build
@@ -177,7 +177,7 @@ already contains everything it needs to build (`third_party\` holds minja and nl
 .\build.ps1 zero\serverz.cpp zero\runz.cpp tools\clinfo.cpp zero\transcribez.cpp tools\zero_recorder.cpp
 ```
 
-This takes a few minutes and writes `bin\serverz.exe` / `bin\runz.exe` (inferzero: the HTTP server and the
+This takes a few minutes and writes `bin\serverz.exe` / `bin\runz.exe` (prometheus: the HTTP server and the
 command-line tool for runs, benchmarks and accuracy checks) and `bin\clinfo.exe`. `zero\serverz.cpp` compiles
 `tools\server.cpp` (the HTTP API) on the Level Zero engine. Run the programs from the project folder, because they
 read `zero\kernels\*.cl` and `webui\` from there. They are built with the C++ runtime inside (`/MT`) and the OpenMP
@@ -241,7 +241,7 @@ same cache, if you have it.)
 | (`35b`) | Qwen3.6 35B-A3B, 2-bit GSQ, no MTP (what `setup.cmd -Models 35b` downloads) | see step 7 (download 12.6 GB, then convert) | 11.7 GB |
 | `qwen4` | Qwen4 35B-A3B UD-IQ4_XS (experimental; with MTP and its image projector); the first start writes an 18 GB expert file | `powershell -File scripts\get-models.ps1 qwen4` | 32.0 + 0.9 GB |
 | `inkling` | Inkling 2 Mini UD-IQ4_XS (text only) and its DSpark drafter; the first start writes a 15 GB expert file | `powershell -File scripts\get-models.ps1 inkling` | 15.7 + 0.5 GB |
-| `flash` | Qwen3.8 Flash Next (inferzero only); images: an image projector copied into the model's folder (the server looks only next to the model; with a package: next to the package) | `powershell -File scripts\get-models.ps1 flash`; projector `powershell -File scripts\hf-get.ps1 bartowski/Qwen3.8-Flash-Next-GGUF mmproj-Qwen3.8-Flash-Next-f16.gguf` | 54.8 + 28.8 GB + 0.9 GB |
+| `flash` | Qwen3.8 Flash Next (prometheus only); images: an image projector copied into the model's folder (the server looks only next to the model; with a package: next to the package) | `powershell -File scripts\get-models.ps1 flash`; projector `powershell -File scripts\hf-get.ps1 bartowski/Qwen3.8-Flash-Next-GGUF mmproj-Qwen3.8-Flash-Next-f16.gguf` | 54.8 + 28.8 GB + 0.9 GB |
 | | DFlash2 drafters (optional, see `--dflash` below) | `powershell -File scripts\hf-get.ps1 z-lab/Qwen3.8-27B-DFlash2 config.json model.safetensors` / `powershell -File scripts\hf-get.ps1 incoai/Qwen3.6-35B-A3B-DFlash2 config.json model.safetensors` | 3.85 / 1.05 GB |
 | | Speech to text (optional, `zero-server start -Whisper auto`): Whisper large-v3, and Qwen3-ASR 1.7B (the default speech model; its mmproj next to it) | `powershell -File scripts\get-models.ps1 whisper asr` | 2.9 + 2.4 GB |
 
@@ -273,14 +273,14 @@ $repo = "ISTA-DASLab/Qwen3.6-35B-A3B-2Bit-GSQ"
 $files = @(Invoke-RestMethod "https://huggingface.co/api/models/$repo/tree/main?recursive=1" | ForEach-Object { $_ } | Where-Object { $_.type -eq "file" } | ForEach-Object { $_.path })
 $snap = Get-HfFiles $repo $files
 $vocab = (Get-ChildItem "$env:USERPROFILE\.cache\huggingface\hub" -Recurse -Filter "Qwen3.5-4B-UD-Q4_K_XL.gguf" | Select-Object -First 1).FullName
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.inferzero\models" | Out-Null
-bin\convert_gsq.exe $snap "$env:USERPROFILE\.inferzero\models\Qwen3.6-35B-A3B-GSQ2-arc.gguf" --vocab-from $vocab
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.prometheus\models" | Out-Null
+bin\convert_gsq.exe $snap "$env:USERPROFILE\.prometheus\models\Qwen3.6-35B-A3B-GSQ2-arc.gguf" --vocab-from $vocab
 ```
 
 The int8 matrices become Q8_0 with the same int8 values (f16 scales), the experts keep their exact 2-bit codes in
 the layout of `zero/kernels/moe.cl`, and the tensor transforms follow llama.cpp's converter (DeltaNet V-head order,
 norm weights + 1, A = -exp(A_log)). The checkpoint's MTP block has no routed experts, so this model runs without
-speculative decoding. `zero-server` / `zero-pi` find the converted file in `%USERPROFILE%\.inferzero\models`.
+speculative decoding. `zero-server` / `zero-pi` find the converted file in `%USERPROFILE%\.prometheus\models`.
 
 ## 8. First run
 
@@ -288,13 +288,13 @@ speculative decoding. `zero-server` / `zero-pi` find the converted file in `%USE
 .\scripts\zero-server.ps1 start -Model e4b      # or 27b, 35b, qwen4, inkling, flash, 9b, 4b, g12, g26
 ```
 
-This starts inferzero. The first start of each model compiles its GPU
-kernels (up to a minute or two); they are cached in `%USERPROFILE%\.inferzero\kernels`, so later starts take 5–40 s
-(mostly reading the model file). The first inferzero start of a mixture-of-experts model also writes its expert
+This starts prometheus. The first start of each model compiles its GPU
+kernels (up to a minute or two); they are cached in `%USERPROFILE%\.prometheus\kernels`, so later starts take 5–40 s
+(mostly reading the model file). The first prometheus start of a mixture-of-experts model also writes its expert
 file once (35B UD-IQ4_XS: 16 GB, about 2.5 minutes; Qwen3.8 Flash Next: 56 GB, about 9.5 minutes; later loads through the
-server ~21–26 s) to `%USERPROFILE%\.inferzero\zero\`; it can be deleted at any time and is written again when missing. Then open the web
+server ~21–26 s) to `%USERPROFILE%\.prometheus\zero\`; it can be deleted at any time and is written again when missing. Then open the web
 UI at http://127.0.0.1:8090/ or call the OpenAI API at `http://127.0.0.1:8090/v1`. `zero-server status` shows what
-is running and `zero-server stop` frees the GPU memory. Without Pi the command is `zero-server.cmd` in the inferzero
+is running and `zero-server stop` frees the GPU memory. Without Pi the command is `zero-server.cmd` in the prometheus
 folder (setup offers to put the folder on PATH); `zero-server help` lists the commands (`list`, `logs`, `doctor`,
 `version`, `pull`, presets, `-DryRun`).
 
@@ -308,8 +308,8 @@ paste into a GitHub issue.
 
 1. Install Pi by following the instructions on https://pi.dev and run it once, so that `%USERPROFILE%\.pi\agent`
    exists (with `bin` on the PATH).
-2. Add inferzero to Pi (one time, `setup.cmd` does it too; it builds `bin\serverz.exe` if it is missing, adds the
-   `inferzero` provider with every model it finds and its context for the current GPU memory to
+2. Add prometheus to Pi (one time, `setup.cmd` does it too; it builds `bin\serverz.exe` if it is missing, adds the
+   `prometheus` provider with every model it finds and its context for the current GPU memory to
    `~/.pi/agent/models.json` (the previous file is kept as `models.json.bak`; `zero-pi` refreshes the list), and
    installs the `zero-pi` and `zero-server` commands):
 
@@ -335,7 +335,7 @@ tokenizer and chat templates with the reference output, the model's next-token d
 implementation, and the server API:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1               # inferzero, models found automatically
+powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1               # prometheus, models found automatically
 powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1 -SkipGpu      # only the checks without a GPU / model
 powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1 -ListModels   # which model each check would use
 ```
@@ -351,9 +351,9 @@ test uses port 8091 and needs the GPU memory.
 | Symptom | Fix |
 |---|---|
 | `cannot load OpenCL.dll` / `no OpenCL GPU found` | Install or update the Intel graphics driver (step 2) and restart. |
-| `build failed` right away / `No Visual Studio C++ compiler found` | Visual Studio's C++ workload is missing (step 3); to use a particular installation, set `$env:ARC_VCVARS` to its `vcvars64.bat`. `setup.cmd` checks this. The compiler output of `setup.cmd` is in `%USERPROFILE%\.inferzero\build.log`. |
+| `build failed` right away / `No Visual Studio C++ compiler found` | Visual Studio's C++ workload is missing (step 3); to use a particular installation, set `$env:ARC_VCVARS` to its `vcvars64.bat`. `setup.cmd` checks this. The compiler output of `setup.cmd` is in `%USERPROFILE%\.prometheus\build.log`. |
 | `running scripts is disabled on this system` | Run the script through `powershell -ExecutionPolicy Bypass -File ...` (see the top of this section). |
-| `Model file ... not found` | Download it with `scripts\get-models.ps1` or `scripts\hf-get.ps1` (step 6); `zero-server` searches `%USERPROFILE%\.inferzero\models` and the Hugging Face cache (models on another drive: [USAGE.md, section 8](../USAGE.md#8-troubleshooting)). |
-| The first start of a model takes minutes | The driver compiles the kernels once; later starts use `%USERPROFILE%\.inferzero\kernels`. |
+| `Model file ... not found` | Download it with `scripts\get-models.ps1` or `scripts\hf-get.ps1` (step 6); `zero-server` searches `%USERPROFILE%\.prometheus\models` and the Hugging Face cache (models on another drive: [USAGE.md, section 8](../USAGE.md#8-troubleshooting)). |
+| The first start of a model takes minutes | The driver compiles the kernels once; later starts use `%USERPROFILE%\.prometheus\kernels`. |
 | Gemma does not use its drafter | `mtp-gemma-4-*-it.gguf` must be in the same folder as the model GGUF (download it from the same repository). |
 | Later problems (the server stops while loading, Windows gets slow, Pi's `web_search`, slow first sessions, models on another drive) | [USAGE.md, section 8](../USAGE.md#8-troubleshooting). |

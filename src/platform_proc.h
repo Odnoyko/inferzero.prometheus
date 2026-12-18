@@ -37,10 +37,10 @@ inline std::string temp_dir() {
   const char* t = getenv("TMPDIR");
   return t && *t ? std::string(t) : std::string("/tmp");
 }
-// A new temporary file "<temp_dir>/inferzero-<what>-XXXXXX" holding data (all of it: EINTR retried): its path, or ""
+// A new temporary file "<temp_dir>/prometheus-<what>-XXXXXX" holding data (all of it: EINTR retried): its path, or ""
 // and err set
 inline std::string write_temp(const char* what, const void* data, size_t n, std::string& err) {
-  std::string p = temp_dir() + "/inferzero-" + what + "-XXXXXX";
+  std::string p = temp_dir() + "/prometheus-" + what + "-XXXXXX";
   const int fd = mkstemp(p.data());
   if (fd < 0) {
     err = "no temporary file in " + temp_dir() + " (" + strerror(errno) + ")";
