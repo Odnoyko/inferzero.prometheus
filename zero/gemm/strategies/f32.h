@@ -84,7 +84,11 @@ void hc_gemm_f32(cl_mem in, int ld_in, int K, int lo_in, cl_mem w, int wtype, in
   const bool use_sg = sg && hp.hc && fn_precise() && hcf_rows == 16 && hcf_nb == 1 &&
                       ((wtype == GGML_Q8_0 && !lo_in) ||
                        (wtype == (int)kHcQ4Exact && lo_in && K == 256 && hp.hc_lr == K));
-  cl_kernel k = use_sg ? kernel("hcsg", wdefs + " -cl-intel-256-GRF-per-thread" + q2_defs_, "hc_sg")
+  // (tokens a sub-group, hc_sg.cl HS_TM: each output's sum keeps its order at any value. Few columns (the mixers' 272) want
+  //  many small token tiles, wide ones (8,192) a big tile: ARC_HCSG_TM=4 / 8 / 16 / 32 fixes it; 0 or unset: by shape)
+  static const int sg_tm_env = getenv("ARC_HCSG_TM") ? atoi(getenv("ARC_HCSG_TM")) : 0;
+  const int sg_tm = (sg_tm_env == 4 || sg_tm_env == 8 || sg_tm_env == 16 || sg_tm_env == 32) ? sg_tm_env : (N <= 512 ? 8 : 32);
+  cl_kernel k = use_sg ? kernel("hcsg", wdefs + " -cl-intel-256-GRF-per-thread -DHS_TM=" + std::to_string(sg_tm) + q2_defs_, "hc_sg")
                        : kernel("ops", wdefs + " -DHCF_ROWS=" + std::to_string(hcf_rows) +
                                   (hcf_nb > 1 ? " -DHCF_NB=" + std::to_string(hcf_nb) : std::string()) +
                                   (hcf_nb == 4 ? " -cl-intel-256-GRF-per-thread" : ""),
@@ -92,7 +96,12 @@ void hc_gemm_f32(cl_mem in, int ld_in, int K, int lo_in, cl_mem w, int wtype, in
   int ldi = ld_in, kk = K, li = lo_in, lr = hp.hc_lr, hc = hp.hc_n, nn = N, lc = ldc, mm = Mp;
   set_args(k, 0, in, ldi, kk, li, lr, hc, w, nn, C, lc, mm);
   const size_t nwi = (size_t)(N + hcf_nb - 1) / hcf_nb;  // (work-items: hcf_nb columns each)
-  size_t gws[2] = {(size_t)256 * ((nwi + 255) / 256), (size_t)(Mp + hcf_rows - 1) / hcf_rows}, lws[2] = {256, 1};
+  const int tmrows = use_sg ? sg_tm : hcf_rows;
+  // (hc_sg with at most 32 column groups of 16 (N 272: 17): one work-group of exactly those, not of 256 work-items with
+  //  the rest idle at the barriers; each group's sums are unchanged. ARC_HCSG_WG=0: the 256 as before)
+  static const bool sg_wg = !(getenv("ARC_HCSG_WG") && atoi(getenv("ARC_HCSG_WG")) == 0);
+  const size_t sg_lws0 = (use_sg && sg_wg && (N + 15) / 16 <= 32) ? (size_t)16 * ((N + 15) / 16) : (size_t)256;
+  size_t gws[2] = {sg_lws0 * ((nwi + sg_lws0 - 1) / sg_lws0), (size_t)(Mp + tmrows - 1) / tmrows}, lws[2] = {sg_lws0, 1};
   // (--prof: the weight rows read once, the input rows and the f32 outputs; 2 x Mp x N x K floating-point operations)
   launch_flops((uint64_t)N * K * (wtype == (int)kHcQ8S ? 320 : wtype == (int)kHcQ4Exact ? 192 : gguf_sb_bytes(wtype)) / 256 + (uint64_t)Mp * K * 4 + (uint64_t)Mp * N * 4, 2ull * Mp * N * K);
   run("hc_gemm_f32", k, 2, gws, lws);
