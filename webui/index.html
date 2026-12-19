@@ -769,6 +769,35 @@ details.think.live > summary::before { background: var(--accent); animation: thi
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12m0 0-5-5m5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; }
 .stats { font-size: 11.5px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .tool > div:has(> .chip) > a:not(.chip), .answerfiles > div > a:not(.chip) { text-transform: capitalize; }
+
+/* approvals: the queue above the composer (a row per call; the first has the buttons) */
+#askbar { max-width: 760px; margin: 0 auto 8px; display: flex; flex-direction: column; gap: 6px; }
+#askbar .askrow { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); }
+#askbar .askrow.first { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+#askbar .adot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+#askbar .askrow.first .adot { background: #e5a00d; animation: ask-pulse 1.8s ease-in-out infinite; }
+#askbar .alab { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px ui-monospace, "Cascadia Code", Consolas, monospace; }
+#askbar small { font-size: 11.5px; color: var(--muted); }
+#askbar .askrow.first small, #askbar .askrow:not(.first) .ask { display: none; }
+#askbar .ask { display: flex; gap: 6px; background: none; border: 0; box-shadow: none; padding: 0; margin: 0; width: auto; border-radius: 0; flex: none; }
+#askbar .ask button { font: 500 12.5px Inter, system-ui, sans-serif; height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+#askbar .ask button.run:first-child { background: var(--accent); border-color: var(--accent); color: #fff; }
+#askbar .ask button.no { color: #c43b3b; }
+#askbar .askmore { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; font-size: 12px; color: var(--muted); }
+#askbar .askmore button { border: 0; background: none; color: var(--accent); font: 500 12px Inter, system-ui, sans-serif; cursor: pointer; }
+@keyframes ask-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #askbar .adot { animation: none !important; } }
+
+/* the terminal as its own island, like the chat; the dark console sits inside the card */
+@media (min-width: 761px) {
+  .termpane { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 16px; margin: 0 8px 0 0; min-width: 340px; overflow: hidden; }
+  .termhead { background: transparent; border-bottom: 1px solid var(--line); min-height: 56px; padding: 0 12px 0 20px; }
+  .termhead .who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; overflow: hidden; }
+  .termhead b { font-size: 14px; }
+  .termlog { margin: 12px 12px 0; background: #0d1117; border-radius: 12px 12px 0 0; padding: 14px 16px; color: #c9d1d9; }
+  .termlog .tc i.ai { background: #2dd4a7; }
+  .termin { margin: 0 12px 12px; background: #0d1117; border-radius: 0 0 12px 12px; border-top: 1px solid #1f2933; padding: 10px 16px 12px; color: #c9d1d9; }
+}
 </style>
 </head>
 <body>
@@ -982,6 +1011,7 @@ details.think.live > summary::before { background: var(--accent); animation: thi
     <footer class="foot">
       <div class="menu mention" id="mention" hidden role="listbox" aria-label="Files"></div>
       <div id="queue" hidden aria-label="Queued messages"></div>
+      <div id="askbar" hidden aria-label="Waiting for your approval"></div>
       <div class="attachments" id="atts"></div>
       <div id="vstat" hidden></div>
       <div class="composer">
@@ -2340,7 +2370,7 @@ function askMcp(d, signal) {
   return new Promise((done, fail) => {
     const box = document.createElement("div");
     box.className = "ask";
-    box.innerHTML = '<button class="run">Run</button><button class="run">Always for this tool</button><button class="no">Don\'t run</button>';
+    box.innerHTML = '<button class="run">Allow once</button><button class="run">Always allow</button><button class="no">Deny</button>';
     const end = (v) => { box.remove(); signal?.removeEventListener("abort", stop); done(v); };
     const stop = () => { box.remove(); fail(new DOMException("stopped", "AbortError")); };
     if (signal?.aborted) return stop();
@@ -2349,7 +2379,7 @@ function askMcp(d, signal) {
     always.onclick = () => end("always");
     no.onclick = () => end(false);
     signal?.addEventListener("abort", stop);
-    d.appendChild(box);
+    askQueue(d, box);
     scroll();
   });
 }
@@ -2659,8 +2689,38 @@ async function runDownload(args, card, signal, job) {
   }
   return JSON.stringify(f);
 }
+// the approvals wait in a bar above the composer, one row per call: the first has the buttons, the rest say "waiting"
+const askRows = [];
+function askQueue(d, box) {
+  const bar = $("askbar"), row = document.createElement("div");
+  row.className = "askrow";
+  const cmd = (d.querySelector("pre.cmd")?.textContent || d.querySelector(".hd")?.textContent || "").replace(/\s+/g, " ").trim();
+  row.innerHTML = '<i class="adot"></i><span class="alab"></span><small>waiting</small>';
+  row.querySelector(".alab").textContent = cmd;
+  row.querySelector(".alab").title = cmd;
+  row.insertBefore(box, row.querySelector("small"));
+  bar.appendChild(row);
+  askRows.push(row);
+  box.remove = () => { row.remove(); const i = askRows.indexOf(row); if (i >= 0) askRows.splice(i, 1); askRefresh(); };
+  askRefresh();
+}
+function askRefresh() {
+  const bar = $("askbar");
+  bar.hidden = !askRows.length;
+  askRows.forEach((r, i) => r.classList.toggle("first", i === 0));
+  let more = bar.querySelector(".askmore");
+  if (askRows.length < 2) { more?.remove(); return; }
+  if (!more) {
+    more = document.createElement("div");
+    more.className = "askmore";
+    more.innerHTML = "<span></span><button>Allow all</button>";
+    more.querySelector("button").onclick = () => askRows.slice().forEach((r) => r.querySelector(".run")?.click());
+  }
+  more.firstChild.textContent = askRows.length + " commands waiting";
+  bar.appendChild(more);
+}
 // Run / Don't run under the command in its card (Stop: the answer stops, the command does not count as refused)
-function askRun(d, signal, yes = "Run", no = "Don't run") {
+function askRun(d, signal, yes = "Allow once", no = "Deny") {
   return new Promise((done, fail) => {
     const box = document.createElement("div");
     box.className = "ask";
@@ -2673,7 +2733,7 @@ function askRun(d, signal, yes = "Run", no = "Don't run") {
     box.querySelector(".run").onclick = () => end(true);
     box.querySelector(".no").onclick = () => end(false);
     signal?.addEventListener("abort", stop);
-    d.appendChild(box);
+    askQueue(d, box);
     scroll();
     // (no focus on Run: a key the user types for the message box or the terminal must not approve a command)
   });
