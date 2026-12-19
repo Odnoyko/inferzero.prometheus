@@ -929,6 +929,34 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
     for (int shift = 24; shift >= 0; shift -= 8) {
       hist[lid] = 0;
       barrier(CLK_LOCAL_MEM_FENCE);
+#ifdef QSA_SCAN
+      // (-DQSA_SCAN, ARC_QSA_SCAN: a thread's equal bins counted in a register and added once per run: the scores'
+      //  top byte (sign and exponent) falls in one or two bins, so the first pass's 256 threads all hit one counter.
+      //  The bin then found by a scan over the 256 bins, a thread each from the top, not one thread's walk. The same
+      //  counts and the same bin and rank: the same mask, bit for bit)
+      uint rb = 256, rn = 0;
+      for (int b = lid; b < nv; b += 256) {
+        const uint u = su[b];
+        if ((u & pmask) != prefix) continue;
+        const uint bin = (u >> shift) & 255;
+        if (bin != rb) {
+          if (rn) atomic_add(&hist[rb], rn);
+          rb = bin, rn = 0;
+        }
+        ++rn;
+      }
+      if (rn) atomic_add(&hist[rb], rn);
+      barrier(CLK_LOCAL_MEM_FENCE);
+      {
+        // (thread t: bin 255 - t; the walk's bin is the first from the top whose sum with the bins above reaches k,
+        //  else bin 0: the thread where the bins above stay below k and its own reaches it, or the last)
+        const uint c = hist[255 - lid], incl = work_group_scan_inclusive_add(c), excl = incl - c;
+        if (excl < k && (incl >= k || lid == 255)) {
+          sel[0] = prefix | ((uint)(255 - lid) << shift);
+          sel[1] = k - excl;
+        }
+      }
+#else
       for (int b = lid; b < nv; b += 256) {
         const uint u = su[b];
         if ((u & pmask) == prefix) atomic_inc(&hist[(u >> shift) & 255]);
@@ -944,6 +972,7 @@ __kernel void qsa_select(__global const float* sc, int lds, int r0, int pos0, in
         sel[0] = prefix | ((uint)bin << shift);
         sel[1] = k - cum;
       }
+#endif
       barrier(CLK_LOCAL_MEM_FENCE);
       prefix = sel[0];
       k = sel[1];
@@ -1216,6 +1245,42 @@ __kernel void hc_down1(__global const float* res, int r0, __global const float* 
   }
   }  // (the sub-group's rows)
 }
+#ifdef HC_UPQ
+// (hc_up1 -DHC_UPQ: lane pair j's 16 values of a 32-value block at i0 of the token's row, rounded as quant_store16
+//  does per 32 (act32): the same amax, 127 / amax, rounding, sum, packing and addresses; res what the int8 values
+//  miss, as its Q2_AQ residual. Lanes 0 and 1 store)
+inline void hc_q16(const float* v, float* res, int j, int i0, int M, __global char* aq, __global float* asc,
+                   __global ushort* absum) {
+  float amax = 0.0f;
+#pragma unroll
+  for (int k = 0; k < 16; ++k) amax = fmax(amax, fabs(v[k]));
+  amax = fmax(amax, intel_sub_group_shuffle_xor(amax, 1));
+  const float inv = amax > 0.0f ? 127.0f / amax : 0.0f;
+  int sum = 0;
+  uint pk[4] = {0, 0, 0, 0};
+#pragma unroll
+  for (int k = 0; k < 16; ++k) {
+    const int q = convert_int_rte(v[k] * inv);
+    sum += q;
+    pk[k / 4] |= (uint)(q & 0xFF) << (8 * (k % 4));
+    res[k] = v[k] - (float)q * (amax / 127.0f);
+  }
+  if (get_sub_group_local_id() < 2) {
+    vstore4((uint4)(pk[0], pk[1], pk[2], pk[3]), 0, (__global uint*)(aq + i0 + 16 * j));
+    absum[(size_t)(i0 / 16 + j) * M] = (ushort)(short)sum;
+    if (j == 0) asc[(size_t)(i0 / 32) * M] = amax / 127.0f;
+  }
+}
+// (rows 1 to M - 1 of the block at i0 as zeros, as swiglu_quant writes the rows past the token)
+inline void hc_q0(int i0, int M, int E, __global char* aq, __global float* asc, __global ushort* absum) {
+  for (int mm = 1 + get_sub_group_local_id(); mm < M; mm += 16) {
+    vstore8((uint8)0, 0, (__global uint*)(aq + (size_t)mm * E + i0));
+    absum[(size_t)(i0 / 16) * M + mm] = 0;
+    absum[(size_t)(i0 / 16 + 1) * M + mm] = 0;
+    asc[(size_t)(i0 / 32) * M + mm] = 0.0f;
+  }
+}
+#endif
 // mixed[i] = mean over the streams c of xn_c[i] * sigmoid(W_up[c E + i] . silu(lo / HC)), lo = the sum of the partial
 // sums (LR values, the rest of the KP-wide input zero). grid (256 * ceil(E / 16)), local (256): a sub-group per i.
 #ifdef HC_CMB
@@ -1230,7 +1295,19 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
 #ifdef HC_CMB
                      , __global const float* cw
 #endif
+#ifdef HC_UPQ
+                     , __global char* aq, __global float* asc, __global ushort* absum, int M
+#endif
                      ) {
+// (-DHC_UPQ, ARC_HC_UP1_QUANT, one token: work-groups of 512, 32 sub-groups, so that a work-group holds whole 32-value
+//  blocks of the mixed row and quantizes them itself, quant_rows' launch saved; HC_LS the staging loop's stride)
+#ifdef HC_UPQ
+#define HC_LS 512
+#define HC_SGS 32
+#else
+#define HC_LS 256
+#define HC_SGS 16
+#endif
 #ifdef HC_SHAPE
   E = HC_SE, HC = HC_SHC, N = HC_SN, KP = HC_SKP, LR = HC_SLR;
 #endif
@@ -1241,8 +1318,8 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
   for (int r = 0; r < HC_RT; ++r)
 #ifdef HC_SHAPE
     HC_UNROLL
-    for (int t = 0; t < (max(KP, N) + 255) / 256; ++t) {
-      const int k = li + 256 * t;
+    for (int t = 0; t < (max(KP, N) + HC_LS - 1) / HC_LS; ++t) {
+      const int k = li + HC_LS * t;
       if (k >= max(KP, N)) break;
 #else
     for (int k = li; k < max(KP, N); k += get_local_size(0)) {
@@ -1257,7 +1334,7 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
       }
     }
   barrier(CLK_LOCAL_MEM_FENCE);
-  const int i = get_group_id(0) * 16 + get_sub_group_id(), nsb = KP / 256;
+  const int i = get_group_id(0) * HC_SGS + get_sub_group_id(), nsb = KP / 256;
   if (i >= E) return;
   float m[HC_RT];
 #pragma unroll
@@ -1359,4 +1436,28 @@ __kernel void hc_up1(HC_RES_T res, int r0, __global const float* w, __global con
   if (get_sub_group_local_id() == 0)
 #pragma unroll
     for (int r = 0; r < HC_RT; ++r) mixed[(size_t)r * E + i] = m[r] / (float)HC;
+#ifdef HC_UPQ
+  // (the work-group's 32 mixed values quantized as quant_rows' swiglu_quant (quant_store16, per 32) does them: the
+  //  same amax, the same 127 / amax, the same rounding, sums and layout, so the same int8 rows bit for bit, and with
+  //  -DQ2_AQ (the two-pass models' precise mode) its residual rows too; rows 1 to M - 1 written as zeros, as it
+  //  writes the rows past the token. The host: one row, E a multiple of 32, no H8F)
+  __local float qv[32];
+  if (get_sub_group_local_id() == 0) qv[get_sub_group_id()] = m[0] / (float)HC;
+  barrier(CLK_LOCAL_MEM_FENCE);
+  if (get_sub_group_id() == 0) {
+    const int j = get_sub_group_local_id() & 1, i0 = get_group_id(0) * 32;
+    float v[16], res[16];
+#pragma unroll
+    for (int k = 0; k < 16; ++k) v[k] = qv[16 * j + k];
+    hc_q16(v, res, j, i0, M, aq, asc, absum);
+    hc_q0(i0, M, E, aq, asc, absum);
+#ifdef Q2_AQ
+    float r2[16];
+    hc_q16(res, r2, j, i0, M, aq + Q2_AQ, asc + Q2_SC, absum + Q2_AB);
+    hc_q0(i0, M, E, aq + Q2_AQ, asc + Q2_SC, absum + Q2_AB);
+#endif
+  }
+#endif
+#undef HC_LS
+#undef HC_SGS
 }
