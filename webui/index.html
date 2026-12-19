@@ -955,7 +955,7 @@ details.think { width: 100%; box-sizing: border-box; }
         </div>
         <div class="sec" data-p="answers" id="modesec" hidden>
           <h3>Engine mode</h3>
-          <div class="opt"><div class="lab">Mode<small id="modehelp"></small></div><div class="seg" id="modeseg"><button data-m="normal">Normal</button><button data-m="flash"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>Flash</button><button data-m="max">Max</button></div></div>
+          <div class="opt"><div class="lab">Mode<small id="modehelp"></small></div><div class="seg" id="modeseg"><button data-m="normal">Normal</button><button data-m="flash"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>Flash</button><button data-m="flash-max">Flash Max</button><button data-m="max">Max</button></div></div>
           <div class="opt"><div class="lab">Context window<small>Set when the engine starts</small></div><span id="ctxval" style="color:var(--muted);font-size:13px">–</span></div>
         </div>
         <div class="sec" data-p="answers">
@@ -6292,7 +6292,7 @@ const panel = $("panel"), body = q("#panel > .body");
 const json = async (u, o) => { const r = await fetch(u, o); if (!r.ok) throw new Error(r.status); return r.json(); };
 const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("en-US"));
 const dayOf = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
-const modeBadge = (m) => m === "flash" ? '<span class="badge flash">' + BOLT + "Flash</span>" : m === "max" ? '<span class="badge max">Max</span>' : '<span class="badge">Normal</span>';
+const modeBadge = (m) => m === "flash" || m === "flash-max" ? '<span class="badge flash">' + BOLT + (m === "flash" ? "Flash" : "Flash Max") + "</span>" : m === "max" ? '<span class="badge max">Max</span>' : '<span class="badge">Normal</span>';
 
 // ---- Settings: sections as pages
 const PAGES = [["answers", "Answers"], ["tools", "Tools"], ["voice", "Voice and speech"], ["gpu", "GPU memory"], ["memory", "Memory"], ["mcp", "MCP servers"],
@@ -6331,7 +6331,7 @@ async function stackInfo() {
 async function modeShow() {
   if (!(await stackInfo())) return;
   qa("#modeseg button").forEach((b) => { b.classList.toggle("on", b.dataset.m === stack.mode); b.hidden = !(stack.modes || []).includes(b.dataset.m); b.disabled = false; });
-  $("modehelp").textContent = "Normal keeps the interface smooth, Flash is faster with slightly different answers, Max takes the whole GPU. Changing it restarts the model (about 25 s).";
+  $("modehelp").textContent = "Normal keeps the interface smooth, Flash is faster with slightly different answers, Max takes the whole GPU, Flash Max is Flash that takes the whole GPU. Changing it restarts the model (about 25 s).";
   try { const j = await json("/v1/server/memory"); $("ctxval").textContent = j.chat ? fmt(j.chat.n_ctx) + " tokens" : "–"; } catch (e) { $("ctxval").textContent = "–"; }
 }
 $("modeseg").addEventListener("click", async (ev) => {
@@ -6346,7 +6346,7 @@ $("modeseg").addEventListener("click", async (ev) => {
 const GB = 1073741824;
 let engName = "";
 function badges(s) {
-  const on = s && s.loaded && s.mode !== "normal", cls = "badge" + (s && s.mode === "flash" ? " flash" : s && s.mode === "max" ? " max" : ""), html = s && s.mode === "flash" ? BOLT + "Flash" : "Max";
+  const on = s && s.loaded && s.mode !== "normal", fl = s && String(s.mode).startsWith("flash"), cls = "badge" + (fl ? " flash" : s && s.mode === "max" ? " max" : ""), html = fl ? BOLT + (s.mode === "flash" ? "Flash" : "Flash Max") : "Max";
   [$("engbadge"), $("chatbadge")].forEach((b) => { b.hidden = !on; b.className = cls; b.innerHTML = html; });
 }
 const k = (n) => (n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
