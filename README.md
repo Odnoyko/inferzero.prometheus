@@ -5,6 +5,33 @@ engine in C++ on Level Zero, loading GGUF files directly and serving an OpenAI-,
 prometheus keeps upstream's engine and adds a patch set for one machine: **an Intel Arc A770 16 GB** (Alchemist).
 Upstream's own README, with its feature list and numbers, is kept in [docs/UPSTREAM-README.md](docs/UPSTREAM-README.md).
 
+## The web interface
+
+`bin/serverz` serves a chat page on its own port (`webui/index.html`, one file, no build step). It is a chat with
+projects, a Files panel, Transcripts (speech to text, minutes), a terminal, MCP servers, memory and voice; everything
+sits in Settings, which is a page with a menu of sections.
+
+![Chat](docs/img/ui-chat.png)
+
+The card at the bottom left shows the state of the model for **every client**, not only this page: idle, reading a
+prompt, or answering at so many tok/s, from the web chat, OpenCode or a script, plus the mode (Normal / Flash / Max),
+the context in use and the GPU memory. Settings also has two pages that need the router of
+my own router in front of the engine (not published; the endpoints it serves are described in
+[docs/stack-api.md](docs/stack-api.md)). The card, the mode switch and these pages ask it; without it they say
+"not available" and the rest works as before:
+
+| Statistics | Benchmarks |
+|---|---|
+| ![Statistics](docs/img/ui-statistics.png) | ![Benchmarks](docs/img/ui-benchmarks-model.png) |
+
+**Statistics** is every request that went through the router (this page, OpenCode, scripts): speed by mode, tokens by
+model, the latest requests. **Benchmarks** keeps the results of tests per model (menu of models, then the model's
+benchmarks, then a report; the last one below), so the same test on Normal and Flash can be compared and a result file
+can be imported or downloaded as JSON. The pages are a layer over the old page (`webui/index.html` before this change is
+`git show c79d8ae4:webui/index.html`); ids and the script of the chat are the same.
+
+![Benchmark report](docs/img/ui-benchmark-report.png)
+
 ## Hardware support: read this first
 
 **I develop and test prometheus on my own hardware only, and that is all I support.**
@@ -55,6 +82,27 @@ A fixed test, porting one JavaScript service to Rust with 68 hidden scenarios (a
 
 One run per model for all but Qwen4; this is not a ranking.
 
+### Qwen4: Normal and Flash
+
+Two modes of the same binary ([docs/flash-mode.md](docs/flash-mode.md)): **Normal** is exact; **Flash** is faster and
+differs from it by a small numeric error (KL 0.022 after a 6.5k prompt). Does the error cost quality? Tested on hidden
+tests:
+
+![Normal and Flash](docs/img/qwen4-normal-vs-flash.svg)
+
+| | Normal | Flash |
+|---|---|---|
+| Prompt, 6.5k tokens, tok/s | 880 | 1 480 |
+| Generation, tok/s | 78 | 94 |
+| 80 short tasks ([bench/quality](bench/quality/README.md)) | 77/80 | 77, 77, 76 (three seeds) |
+| ColorUtils to Rust, 640 hidden cases, 30 min | 640/640, 19 min | 632/640 (a variant closer to Normal: 640/640, 6.3 min) |
+| TimeTrackingService to Rust, 68 scenarios | see above | 68/68, 29 min (18 min in an earlier run) |
+
+One to three runs per cell; the agent tests are noisy (the same model took 14 min to 1 h 47 min above). Flash is
+the mode for chat and most coding; if you port code with many edge cases, use Normal. The 80-task benchmark and the
+speed test are in `bench/quality` so anyone can repeat them on their own machine:
+`MODEL=... bench/quality/run.sh flash`.
+
 ## Where the time goes on the A770
 
 Qwen4, 4096-token prompt, GPU time per kernel (base profile, 5.1 s, about 750 tok/s). The same card runs a dense 4B
@@ -72,7 +120,8 @@ accepted (under 60 %: about 44 tok/s, over 85 %: about 71) and by misses in the 
 
 ### Faster, but not enabled
 
-These are in the tree as switches, **off by default** because they change the answer. Measured on the Qwen4 server
+These are in the tree as switches, **off by default** because they change the answer (the router of local-llm-stack
+turns them on as the model name `...-flash`, see [Flash mode](docs/flash-mode.md)). Measured on the Qwen4 server
 benchmark (generation / 5K prompt / 17K prompt, tok/s):
 
 | Mode | Generation | 5K | 17K | KL vs exact | Same top token |
