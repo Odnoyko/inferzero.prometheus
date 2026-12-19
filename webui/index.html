@@ -715,6 +715,60 @@ body { font-family: Inter, "Segoe UI", system-ui, -apple-system, Helvetica, Aria
 .pgbar { justify-content: flex-start; }
 .pgbar > .seg:first-child { margin-right: auto; }
 a.btn { text-decoration: none; color: inherit; }
+
+/* The thinking box ("Aura"): a card with one soft accent edge that breathes while the model thinks, a twinkling mark,
+   a timer, and a thin scrollbar that appears on hover or while scrolling; neutral once the answer starts. No gradients. */
+details.think { background: var(--card); border: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: 14px; padding: 0; margin: 4px 0 10px; color: var(--muted);
+  font-size: 13px; transition: border-color .5s ease, box-shadow .5s ease;
+  --spark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z'/%3E%3C/svg%3E");
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E"); }
+details.think > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 9px 14px; color: var(--text); font-weight: 500; user-select: none; }
+details.think > summary::-webkit-details-marker { display: none; }
+details.think > summary::before { content: ""; width: 15px; height: 15px; flex: none; background: var(--muted); transition: background .4s;
+  -webkit-mask: var(--spark) center / contain no-repeat; mask: var(--spark) center / contain no-repeat; }
+details.think > summary::after { content: ""; margin-left: auto; width: 14px; height: 14px; background: var(--muted); opacity: .8; transition: transform .2s;
+  -webkit-mask: var(--chev) center / contain no-repeat; mask: var(--chev) center / contain no-repeat; }
+details.think[open] > summary::after { transform: rotate(180deg); }
+details.think > div { margin: 0; padding: 0 14px 12px; max-height: min(40vh, 260px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color .3s; }
+details.think > div:hover, details.think > div:focus-within { scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
+details.think > div::-webkit-scrollbar { width: 10px; }
+details.think > div::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; transition: background-color .3s; }
+details.think > div:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--muted) 55%, transparent); }
+details.think > div::-webkit-scrollbar-track { background: transparent; }
+details.think.live { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); animation: think-breathe 2.6s ease-in-out infinite; }
+details.think.live > summary::before { background: var(--accent); animation: think-twinkle 1.8s ease-in-out infinite; }
+@keyframes think-breathe { 0%, 100% { box-shadow: 0 0 0 0 transparent; border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 75%, var(--line)); } }
+@keyframes think-twinkle { 0%, 100% { transform: scale(.85) rotate(0); opacity: .7; } 50% { transform: scale(1.08) rotate(14deg); opacity: 1; } }
+
+/* Tool cards, the files a model writes, and the answer's stats line: plain cards in the page's own font, not code blocks */
+.tool { font-family: inherit; font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; margin-top: 8px; white-space: normal; color: var(--text); }
+.tool .hd { font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool .hd::before { content: ""; display: inline-block; width: 14px; height: 14px; margin: 0 8px -2px 0; background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.tool .st { color: var(--muted); font-weight: 400; margin-left: 2px; }
+.tool pre.cmd, .tool pre.out { font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; border-radius: 8px; }
+.tool pre.cmd { background: var(--code); }
+.tool details > summary { font-size: 12.5px; }
+.tool a, .answerfiles a { color: var(--accent); }
+.answerfiles { font-family: inherit; font-size: 13px; background: transparent; border-radius: 0; padding: 0; margin-top: 8px; }
+/* a file the model wrote: one row, the name and size at the left, Download as a button at the right */
+.tool > div:has(> .chip), .answerfiles > div { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; margin-top: 8px !important; border: 1px solid var(--line); border-radius: 10px; background: var(--hover); }
+.answerfiles > div { background: var(--card); }
+.tool > div:has(> .chip) .chip, .answerfiles .chip { background: transparent; padding: 0; max-width: none; flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+.tool .chip::before, .answerfiles .chip::before { content: ""; width: 16px; height: 16px; flex: none; background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.tool .chip b, .answerfiles .chip b { font-weight: 500; }
+.tool > div:has(> .chip) > a:not(.chip), .answerfiles > div > a:not(.chip) { margin: 0 !important; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--text); font-size: 12.5px; text-decoration: none !important; }
+.tool > div:has(> .chip) > a:not(.chip):hover, .answerfiles > div > a:not(.chip):hover { background: var(--hover); }
+.tool > div:has(> .chip) > a:not(.chip)::before, .answerfiles > div > a:not(.chip)::before { content: ""; width: 13px; height: 13px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12m0 0-5-5m5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12m0 0-5-5m5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat; }
+.stats { font-size: 11.5px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.tool > div:has(> .chip) > a:not(.chip), .answerfiles > div > a:not(.chip) { text-transform: capitalize; }
 </style>
 </head>
 <body>
@@ -3023,7 +3077,7 @@ async function streamTurn(el, st, onOverflow, job) {
   }
   const reader = res.body.getReader(), dec = new TextDecoder();
   kick();
-  let buf = "", first = true, frame = 0, painted = 0, gap = 120, shown = null;
+  let buf = "", first = true, frame = 0, painted = 0, gap = 120, shown = null, thinkT0 = 0, thinkDone = 0;
   // the screen follows at most every 120 ms (a long answer re-rendered per token made streaming slow down, and while
   // the model runs on the same iGPU the browser gets little GPU time to draw: parts of the page stayed blank), and
   // the thinking text only while its box is open (filled when it is opened). The answer is rendered whole each time,
@@ -3035,6 +3089,11 @@ async function streamTurn(el, st, onOverflow, job) {
     painted = performance.now();
     if (st.reasoning) {
       thinkBox.hidden = false;
+      if (!thinkT0) thinkT0 = performance.now();
+      if (st.answer && !thinkDone) thinkDone = performance.now();
+      thinkBox.classList.toggle("live", !st.answer);
+      const secs = Math.max(1, Math.round(((thinkDone || performance.now()) - thinkT0) / 1000));
+      thinkBox.firstElementChild.textContent = st.answer ? "Thought for " + secs + " s" : "Thinking \u00b7 " + secs + " s";
       if (thinkBox.open || all) {  // (its box follows the newest line, unless scrolled up to read)
         const atEnd = thinkText.scrollHeight - thinkText.scrollTop - thinkText.clientHeight < 24;
         thinkText.innerHTML = markdown(st.reasoning);
@@ -3099,6 +3158,7 @@ async function streamTurn(el, st, onOverflow, job) {
     clearTimeout(idle);
     if (frame) clearTimeout(frame);
     if (!first) paint(true);
+    thinkBox.classList.remove("live");
   }
 }
 function turnStats(el, st, job) {
