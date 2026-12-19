@@ -729,6 +729,23 @@ details.think > summary::before { content: ""; width: 15px; height: 15px; flex: 
 details.think > summary::after { content: ""; margin-left: auto; width: 14px; height: 14px; background: var(--muted); opacity: .8; transition: transform .2s;
   -webkit-mask: var(--chev) center / contain no-repeat; mask: var(--chev) center / contain no-repeat; }
 details.think[open] > summary::after { transform: rotate(180deg); }
+/* One chevron for every expander: the browser's own triangle is hidden; plain expanders get the thinking box's chevron. */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::marker { content: ""; font-size: 0; }
+details:not(.think) > summary { position: relative; padding-right: 22px; }
+details:not(.think) > summary::after { content: ""; position: absolute; right: 4px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
+  background: var(--muted); opacity: .8; transition: transform .2s;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E") center / contain no-repeat; }
+details:not(.think)[open] > summary::after { transform: rotate(180deg); }
+/* Scrollbars without the little arrow buttons at both ends. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, #888 45%, transparent); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+/* The "Message options" caret sits in the top-right corner of a message; over a thinking box it looked like a second chevron, so it is hidden there. */
+.msg:has(> details.think) .more { display: none !important; }
 details.think > div { margin: 0; padding: 0 14px 12px; max-height: min(40vh, 260px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color .3s; }
 details.think > div:hover, details.think > div:focus-within { scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
 details.think > div::-webkit-scrollbar { width: 10px; }
