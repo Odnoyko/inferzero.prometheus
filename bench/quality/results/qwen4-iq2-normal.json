@@ -1,0 +1,665 @@
+{
+ "mode": "normal",
+ "minutes": 4.725983333333334,
+ "sum": {
+  "logic": {
+   "pass": 20,
+   "total": 20,
+   "skipped": 0
+  },
+  "js": {
+   "pass": 30,
+   "total": 30,
+   "skipped": 0
+  },
+  "rust": {
+   "pass": 27,
+   "total": 30,
+   "skipped": 0
+  }
+ },
+ "toks": 21249,
+ "genSec": 279.9599999999999,
+ "out": [
+  {
+   "id": "logic-1",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 5 cents",
+   "toks": 141,
+   "sec": 3.31
+  },
+  {
+   "id": "logic-2",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 5 minutes",
+   "toks": 99,
+   "sec": 1.581
+  },
+  {
+   "id": "logic-3",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 47 days (graded right by hand: the grader of this run stripped the word \"day\" wrongly, fixed in bench.mjs)",
+   "toks": 48,
+   "sec": 1.142
+  },
+  {
+   "id": "logic-4",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 42",
+   "toks": 113,
+   "sec": 1.692
+  },
+  {
+   "id": "logic-5",
+   "cat": "logic",
+   "ok": true,
+   "why": "got Yes",
+   "toks": 102,
+   "sec": 1.671
+  },
+  {
+   "id": "logic-6",
+   "cat": "logic",
+   "ok": true,
+   "why": "got Bob",
+   "toks": 30,
+   "sec": 0.706
+  },
+  {
+   "id": "logic-7",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 3",
+   "toks": 90,
+   "sec": 1.384
+  },
+  {
+   "id": "logic-8",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 9",
+   "toks": 34,
+   "sec": 0.686
+  },
+  {
+   "id": "logic-9",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 150 minutes",
+   "toks": 65,
+   "sec": 0.938
+  },
+  {
+   "id": "logic-10",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 90",
+   "toks": 90,
+   "sec": 1.164
+  },
+  {
+   "id": "logic-11",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 21",
+   "toks": 85,
+   "sec": 1.264
+  },
+  {
+   "id": "logic-12",
+   "cat": "logic",
+   "ok": true,
+   "why": "got Friday",
+   "toks": 60,
+   "sec": 1.024
+  },
+  {
+   "id": "logic-13",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 1/6",
+   "toks": 78,
+   "sec": 1.104
+  },
+  {
+   "id": "logic-14",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 5050",
+   "toks": 64,
+   "sec": 0.933
+  },
+  {
+   "id": "logic-15",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 10",
+   "toks": 193,
+   "sec": 2.307
+  },
+  {
+   "id": "logic-16",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 10",
+   "toks": 109,
+   "sec": 1.365
+  },
+  {
+   "id": "logic-17",
+   "cat": "logic",
+   "ok": true,
+   "why": "got knave",
+   "toks": 137,
+   "sec": 1.78
+  },
+  {
+   "id": "logic-18",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 28",
+   "toks": 57,
+   "sec": 1.028
+  },
+  {
+   "id": "logic-19",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 408",
+   "toks": 56,
+   "sec": 0.811
+  },
+  {
+   "id": "logic-20",
+   "cat": "logic",
+   "ok": true,
+   "why": "got 72",
+   "toks": 113,
+   "sec": 1.45
+  },
+  {
+   "id": "js-sum_even",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 290,
+   "sec": 4.569
+  },
+  {
+   "id": "rs-sum_even",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 301,
+   "sec": 4.069
+  },
+  {
+   "id": "js-reverse_words",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 73,
+   "sec": 1.324
+  },
+  {
+   "id": "rs-reverse_words",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 90,
+   "sec": 1.58
+  },
+  {
+   "id": "js-is_palindrome",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 304,
+   "sec": 3.911
+  },
+  {
+   "id": "rs-is_palindrome",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 321,
+   "sec": 5.768
+  },
+  {
+   "id": "js-fibonacci",
+   "cat": "js",
+   "ok": true,
+   "why": "8/8",
+   "toks": 353,
+   "sec": 6.788
+  },
+  {
+   "id": "rs-fibonacci",
+   "cat": "rust",
+   "ok": true,
+   "why": "8/8",
+   "toks": 163,
+   "sec": 2.433
+  },
+  {
+   "id": "js-gcd",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 97,
+   "sec": 1.561
+  },
+  {
+   "id": "rs-gcd",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 280,
+   "sec": 3.791
+  },
+  {
+   "id": "js-count_vowels",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 201,
+   "sec": 2.76
+  },
+  {
+   "id": "rs-count_vowels",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 326,
+   "sec": 4.766
+  },
+  {
+   "id": "js-max_subarray",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 347,
+   "sec": 4.282
+  },
+  {
+   "id": "rs-max_subarray",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 368,
+   "sec": 4.557
+  },
+  {
+   "id": "js-is_prime",
+   "cat": "js",
+   "ok": true,
+   "why": "11/11",
+   "toks": 95,
+   "sec": 1.393
+  },
+  {
+   "id": "rs-is_prime",
+   "cat": "rust",
+   "ok": true,
+   "why": "11/11",
+   "toks": 376,
+   "sec": 4.74
+  },
+  {
+   "id": "js-caesar",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 872,
+   "sec": 10.892
+  },
+  {
+   "id": "rs-caesar",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 392,
+   "sec": 5
+  },
+  {
+   "id": "js-run_length_encode",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 371,
+   "sec": 4.723
+  },
+  {
+   "id": "rs-run_length_encode",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 374,
+   "sec": 4.618
+  },
+  {
+   "id": "js-two_sum",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 323,
+   "sec": 4.816
+  },
+  {
+   "id": "rs-two_sum",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 181,
+   "sec": 2.718
+  },
+  {
+   "id": "js-balanced_brackets",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 355,
+   "sec": 4.23
+  },
+  {
+   "id": "rs-balanced_brackets",
+   "cat": "rust",
+   "ok": false,
+   "why": "compile error: error: unexpected closing delimiter: `}`",
+   "toks": 401,
+   "sec": 5.083
+  },
+  {
+   "id": "js-rpn",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 465,
+   "sec": 5.675
+  },
+  {
+   "id": "rs-rpn",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 474,
+   "sec": 5.724
+  },
+  {
+   "id": "js-roman_to_int",
+   "cat": "js",
+   "ok": true,
+   "why": "8/8",
+   "toks": 269,
+   "sec": 3.059
+  },
+  {
+   "id": "rs-roman_to_int",
+   "cat": "rust",
+   "ok": true,
+   "why": "8/8",
+   "toks": 486,
+   "sec": 5.657
+  },
+  {
+   "id": "js-int_to_roman",
+   "cat": "js",
+   "ok": true,
+   "why": "9/9",
+   "toks": 434,
+   "sec": 4.692
+  },
+  {
+   "id": "rs-int_to_roman",
+   "cat": "rust",
+   "ok": true,
+   "why": "9/9",
+   "toks": 465,
+   "sec": 5.643
+  },
+  {
+   "id": "js-merge_sorted",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 366,
+   "sec": 4.402
+  },
+  {
+   "id": "rs-merge_sorted",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 367,
+   "sec": 4.29
+  },
+  {
+   "id": "js-rotate_left",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 310,
+   "sec": 4.079
+  },
+  {
+   "id": "rs-rotate_left",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 386,
+   "sec": 4.986
+  },
+  {
+   "id": "js-unique_sorted",
+   "cat": "js",
+   "ok": true,
+   "why": "5/5",
+   "toks": 289,
+   "sec": 3.992
+  },
+  {
+   "id": "rs-unique_sorted",
+   "cat": "rust",
+   "ok": true,
+   "why": "5/5",
+   "toks": 113,
+   "sec": 1.559
+  },
+  {
+   "id": "js-longest_common_prefix",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 130,
+   "sec": 1.819
+  },
+  {
+   "id": "rs-longest_common_prefix",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 417,
+   "sec": 4.875
+  },
+  {
+   "id": "js-is_anagram",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 383,
+   "sec": 4.705
+  },
+  {
+   "id": "rs-is_anagram",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 420,
+   "sec": 5.546
+  },
+  {
+   "id": "js-collatz_steps",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 341,
+   "sec": 4.19
+  },
+  {
+   "id": "rs-collatz_steps",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 192,
+   "sec": 2.268
+  },
+  {
+   "id": "js-digit_sum",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 213,
+   "sec": 2.694
+  },
+  {
+   "id": "rs-digit_sum",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 71,
+   "sec": 1.038
+  },
+  {
+   "id": "js-to_binary",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 46,
+   "sec": 0.957
+  },
+  {
+   "id": "rs-to_binary",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 285,
+   "sec": 3.826
+  },
+  {
+   "id": "js-second_largest",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 389,
+   "sec": 5.029
+  },
+  {
+   "id": "rs-second_largest",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 406,
+   "sec": 4.798
+  },
+  {
+   "id": "js-pascal_row",
+   "cat": "js",
+   "ok": true,
+   "why": "5/5",
+   "toks": 153,
+   "sec": 3.163
+  },
+  {
+   "id": "rs-pascal_row",
+   "cat": "rust",
+   "ok": true,
+   "why": "5/5",
+   "toks": 190,
+   "sec": 2.617
+  },
+  {
+   "id": "js-lis_length",
+   "cat": "js",
+   "ok": true,
+   "why": "7/7",
+   "toks": 248,
+   "sec": 3.197
+  },
+  {
+   "id": "rs-lis_length",
+   "cat": "rust",
+   "ok": true,
+   "why": "7/7",
+   "toks": 424,
+   "sec": 6.632
+  },
+  {
+   "id": "js-edit_distance",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 470,
+   "sec": 4.974
+  },
+  {
+   "id": "rs-edit_distance",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 517,
+   "sec": 6.107
+  },
+  {
+   "id": "js-coin_change",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 311,
+   "sec": 3.331
+  },
+  {
+   "id": "rs-coin_change",
+   "cat": "rust",
+   "ok": true,
+   "why": "6/6",
+   "toks": 470,
+   "sec": 5.196
+  },
+  {
+   "id": "js-top_char",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 382,
+   "sec": 4.974
+  },
+  {
+   "id": "rs-top_char",
+   "cat": "rust",
+   "ok": false,
+   "why": "4/6",
+   "toks": 438,
+   "sec": 5.2
+  },
+  {
+   "id": "js-trap_water",
+   "cat": "js",
+   "ok": true,
+   "why": "6/6",
+   "toks": 436,
+   "sec": 5.063
+  },
+  {
+   "id": "rs-trap_water",
+   "cat": "rust",
+   "ok": false,
+   "why": "3/6",
+   "toks": 475,
+   "sec": 6.291
+  }
+ ]
+}

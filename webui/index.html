@@ -627,14 +627,16 @@ body { font-family: Inter, "Segoe UI", system-ui, -apple-system, Helvetica, Aria
   .side > .panel .body { margin: 0 -8px; padding: 0 8px; }
 
   /* Settings: a page in place of the whole window, its sections in a menu at the left */
-  #panel { position: fixed; inset: 0; z-index: 30; transform: none; background: var(--app); display: grid; grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: auto 1fr; padding: 0 8px 8px 0; opacity: 0; transition: opacity .15s; }
+  #panel { position: fixed; inset: 0; z-index: 30; transform: none; background: var(--app); display: grid; grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: auto 1fr; padding: 8px 8px 8px 0; opacity: 0; transition: opacity .15s; }
   #panel.open { opacity: 1; }
-  #panel > .side-head { grid-column: 1; grid-row: 1; background: transparent; padding: 8px 8px 0; flex-wrap: wrap; align-content: flex-start; }
+  #panel > .side-head { grid-column: 1; grid-row: 1; background: transparent; padding: 0 8px 0; flex-wrap: wrap; align-content: flex-start; }
   #panel > .side-head::before { content: ""; width: 100%; height: 38px; order: -1; }
   #panel > .side-head h2 { display: none; }
   #panelback { width: 100%; height: 34px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 12px; font-size: 13.5px; color: var(--text); }
   #panelback svg { width: 16px; height: 16px; }
   #panelback::after { content: "Back to chats"; }
+  #panel > .side-head { position: relative; }
+  .setbrand { position: absolute; top: 0; left: 8px; padding-top: 0; }
   #panel > .setnav { display: flex; flex-direction: column; grid-column: 1; grid-row: 2; padding: 8px 16px 8px 8px; gap: 1px; overflow-y: auto; }
   .setnav button { text-align: left; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13.5px; }
   .setnav button:hover { background: var(--hover); }
@@ -709,6 +711,10 @@ body { font-family: Inter, "Segoe UI", system-ui, -apple-system, Helvetica, Aria
   .mgrid { grid-template-columns: 1fr; }
   .setnav { display: none; }
 }
+
+.pgbar { justify-content: flex-start; }
+.pgbar > .seg:first-child { margin-right: auto; }
+a.btn { text-decoration: none; color: inherit; }
 </style>
 </head>
 <body>
@@ -6133,6 +6139,7 @@ const nav = E("nav", "setnav"); nav.id = "setnav"; nav.setAttribute("aria-label"
 PAGES.forEach(([k, t]) => { const b = E("button"); b.textContent = t; b.dataset.p = k; b.addEventListener("click", () => show(k)); nav.append(b); });
 panel.insertBefore(nav, body);
 const head = E("div", "pghead"); body.prepend(head);
+{ const br = q(".brand").cloneNode(true); br.classList.add("setbrand"); q("#panel > .side-head").append(br); }
 // the settings of one page sit in one rounded group
 qa(".sec", body).forEach((s) => {
   let run = null;
@@ -6151,7 +6158,6 @@ function show(p) {
 const gearBtns = ["gear", "gearside", "gearchat"].map($);
 new MutationObserver(() => { if (panel.classList.contains("open") && !panel.dataset.p) show("answers"); }).observe(panel, { attributes: true, attributeFilter: ["class"] });
 panel.dataset.p = "";
-if (location.hash === "#settings/stats") { $("gear").click(); show("stats"); }
 
 // ---- the engine mode (Normal / Flash / Max) and the status card
 let stack = null;
@@ -6195,16 +6201,17 @@ async function engLive() {
   $("engstate").textContent = st;
   card.querySelector(".er i").style.background = !s.loaded ? "var(--muted)" : a ? "var(--flash)" : "var(--ok)";
   if (!s.loaded) $("engname").textContent = "Model";
-  else if (engName) $("engname").textContent = engName;
+  else $("engname").textContent = s.title || engName;
   const c = s.context; $("engctx").textContent = s.loaded && c && c.used ? "Context " + k(c.used) + " / " + k(c.max) : "";
 }
 async function engCard() {
   try {
     const m = await json("/v1/server/memory"), c = m.chat;
     engName = c ? c.model.replace(/\.gguf$/i, "").replace(/-?(UD-)?IQ\d.*$/i, "") : "";
-    const used = m.used_bytes, tot = m.budget_bytes;
+    const used = m.used_bytes != null ? m.used_bytes : c ? c.gpu_bytes + ((m.speech || {}).gpu_bytes || 0) : 0, tot = m.budget_bytes;
+    $("engbar").parentElement.hidden = !(c && tot);
     $("engbar").style.width = c && tot ? Math.min(100, (used / tot) * 100) + "%" : "0";
-    $("engtxt").textContent = c ? "GPU memory " + (used / GB).toFixed(1) + " / " + (tot / GB).toFixed(1) + " GiB" : "";
+    $("engtxt").textContent = c ? "GPU memory " + (used / GB).toFixed(1) + (tot ? " / " + (tot / GB).toFixed(1) : "") + " GiB" : "";
   } catch (e) { engName = ""; }
   engLive();
 }
@@ -6336,11 +6343,12 @@ function benchReport(box, d) {
   $("bdl").href = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(d.raw || d, null, 1)); $("bdl").download = b.id + ".json";
   if (withSeries.length) {
     const el = $("rspark"), W = 480, H = 150, P = 6, col = { normal: "#8b8b94", flash: "#e5a00d", max: "#2563eb" };
-    const all = withSeries.flatMap((k) => L[k].series), tx = Math.max(...all.map((p) => p[0]), 1), ty = Math.max(...all.map((p) => p[1]), 1);
-    el.innerHTML = '<svg class="spark" style="height:150px" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none">' + withSeries.map((k) => '<polyline fill="none" stroke="' + col[k] + '" stroke-width="2" points="' + L[k].series.map((p) => (P + (p[0] / tx) * (W - 2 * P)).toFixed(1) + "," + (H - P - (p[1] / ty) * (H - 2 * P)).toFixed(1)).join(" ") + '"/>').join("") + "</svg>" +
-      '<div style="font-size:12px;color:var(--muted)">0 – ' + Math.round(tx) + " min</div>";
+    const all = withSeries.flatMap((k) => L[k].series), tx = Math.max(...all.map((p) => p[0]), 1), ty1 = Math.max(...all.map((p) => p[1]), 1), ty0 = Math.min(...all.map((p) => p[1]), ty1 - 1) * 0.98, ty = ty1 - ty0;
+    el.innerHTML = '<svg class="spark" style="height:150px" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none">' + withSeries.map((k) => '<polyline fill="none" stroke="' + col[k] + '" stroke-width="2" points="' + L[k].series.map((p) => (P + (p[0] / tx) * (W - 2 * P)).toFixed(1) + "," + (H - P - ((p[1] - ty0) / ty) * (H - 2 * P)).toFixed(1)).join(" ") + '"/>').join("") + "</svg>" +
+      '<div style="font-size:12px;color:var(--muted)">0 – ' + Math.round(tx) + " min · " + fmt(Math.round(ty0)) + " – " + fmt(ty1) + " cases</div>";
   }
 }
+if (location.hash === "#settings/stats") { $("gear").click(); show("stats"); }
 })();
 </script>
 </body>

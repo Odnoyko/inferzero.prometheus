@@ -1,0 +1,11 @@
+import { problems } from './tasks.mjs';
+const rt = { int: 'i64', str: '&str', ivec: '&[i64]' }, rr = { int: 'i64', str: 'String', ivec: 'Vec<i64>', bool: 'bool' };
+const N = ['a', 'b'];
+export const rustSig = p => `fn ${p.name}(${p.args.map((t, i) => `${N[i]}: ${rt[t]}`).join(', ')}) -> ${rr[p.ret]}`;
+export const jsSig = p => `function ${p.name}(${p.args.map((t, i) => N[i]).join(', ')})`;
+const rv = (t, v, owned) => t === 'int' ? `${v}i64` : t === 'bool' ? String(v) : t === 'str' ? (owned ? `${JSON.stringify(v)}.to_string()` : JSON.stringify(v)) : (owned ? `vec![${v.join(', ')}]` : `&[${v.map(x => x + 'i64').join(', ')}]`);
+export const rustTest = p => { const n = p.cases.length;
+  let s = `fn main() {\n    std::panic::set_hook(Box::new(|_| {}));\n    let mut pass = 0;\n`;
+  p.cases.forEach((c, i) => { s += `    if std::panic::catch_unwind(|| { assert_eq!(${p.name}(${c.map((v, k) => rv(p.args[k], v, false)).join(', ')}), ${rv(p.ret, p.expected[i], true)}); }).is_ok() { pass += 1; }\n`; });
+  return s + `    println!("@@RESULT@@{}/${n}", pass);\n}\n`; };
+export const fmt = (t, v) => JSON.stringify(v);
