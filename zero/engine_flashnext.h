@@ -49,6 +49,22 @@
     const int env = hc_cnorm_env();
     return (env >= 0 ? env == 1 : hp.qwen4 && gemm_defaults().hc_cnorm) && T > 8 && hp.hc_n <= 16;
   }
+  // ARC_HC_CNORM_VEC=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_vec): the norm's vector form, -DHN_VEC
+  static int hc_cnorm_vec_env() {
+    static const int env = getenv("ARC_HC_CNORM_VEC") ? (atoi(getenv("ARC_HC_CNORM_VEC")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_vec() const { return hc_cnorm_vec_env() >= 0 ? hc_cnorm_vec_env() == 1 : gemm_defaults().hc_cnorm_vec; }
+  // ARC_HC_CNORM_SLM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_slm): the streams read once, -DHN_SLM, with
+  // the vector form; where HC x E floats fit in 40 KiB
+  static int hc_cnorm_slm_env() {
+    static const int env = getenv("ARC_HC_CNORM_SLM") ? (atoi(getenv("ARC_HC_CNORM_SLM")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_slm() const {
+    const bool on = hc_cnorm_slm_env() >= 0 ? hc_cnorm_slm_env() == 1 : gemm_defaults().hc_cnorm_slm;
+    return on && hp.hc_n * hp.n_embd <= 10240;
+  }
   bool hc_ctake_ok(int T) const { return hc_cfuse_ok(T) || hc_cnorm_ok(T); }
   // ARC_HC_LFUSE (2026-12-09, default on, =0 off): a layer's FFN combine left to the next layer's attention mixer
   // (run_layer): hc_pend_ld_ its row stride (-1: none), hc_pend_il_ its layer. hc_lfuse_seq_ is false in the chunked
@@ -196,7 +212,9 @@
     {
       const bool noxn = xres && *ux_state > 0;
       const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
-                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "");
+                               (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "") +
+                               (hc_cnorm_vec() || hc_cnorm_slm() ? " -DHN_VEC" : "") +
+                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string());
       cl_kernel k = kernel("ops", defs, "hc_norm_quant");
       int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);
@@ -204,6 +222,13 @@
       if (xres) set_args(k, a, from(hc_gate_, gr)), a += 1;
       if (nres) set_args(k, a, hc_gate_, from(hc_gate_, gq), from(hc_gate_, gs));
       size_t gws[2] = {256, (size_t)Mp}, lws[2] = {256, 1};
+      // (--prof's bytes, a valid row's: the streams read; with the combine its operand read and the streams written;
+      //  xn unless noxn; the int8 rows with their scales and sums, twice in the two-pass layout, again with nres; w
+      //  once)
+      const uint64_t hce = (uint64_t)HC * E, qrow = hce + hce / (a32m ? 32 : 256) * 4 + hce / 16 * 2;
+      const uint64_t row = hce * 4 + (cmb ? (uint64_t)E * 4 + hce * 4 : 0) + (noxn ? 0 : hce * 4) +
+                           qrow * (q2mm_ ? 2 : 1) * (nres ? 2 : 1);
+      launch_bytes(row * T + hce * 4);
       run(cmb ? "hc_cnorm" : "hc_norm", k, 2, gws, lws);
     }
     // (ARC_HC_F32=1: the prompt chunk's mixers with f32 activations as single tokens have them, hc_gemm_f32; Flash Next
@@ -488,6 +513,72 @@
   // The rows of the prompt's next T tokens (two tokens of the prompt before them) read in on a thread while the GPU
   // works on the tokens before: forward's next chunk or segment then finds them in memory
   std::future<void> ple_ahead_;
+  // ARC_PLE_WARM (2026-12-19, #122): the table read once, in order, into the page cache on a thread after the load.
+  // Its rows are 16 random reads a token over the whole table (Qwen4: 11.5 GB, IQ4_NL), so new text reads cold
+  // rows from the SSD at every step unless all of it is cached: the laptop's 125H, a token's 16 rows prefetched
+  // 0.55 ms cold against 3 us cached; a B70's --mtp run 1,566 ms of rows against 16 ms with the same text again.
+  // Read in order it takes ~5 s on the laptop (2.27 GB/s). Auto (unset): only where the RAM free after the load,
+  // less what is planned to grow (the RAM tier's part not filled yet, the prompt checkpoints), holds the table and
+  // 4 GiB more; =1 always, =0 never. The cost: one read of the table a load and standby memory (the page cache,
+  // which Windows / Linux take back under pressure), nothing committed. At background I/O priority; the engine's
+  // destructor stops it between 64 MB ranges (a model switch, unload or exit waits one range at most). One shard
+  // of a split warms the file; a table not mapped from the file is left alone
+  std::thread ple_warm_;
+  std::atomic<bool> ple_warm_stop_{false};
+  static int ple_warm_env() {
+    static const int v = getenv("ARC_PLE_WARM") ? (atoi(getenv("ARC_PLE_WARM")) != 0 ? 1 : 0) : -1;
+    return v;
+  }
+  void ple_warm_start() {
+    if (!has_ple() || !ple_table_ || ple_warm_env() == 0 || ple_warm_.joinable()) return;
+    if (tp_on() && opt.tp_rank != 0) return;
+    const uint8_t* p = ple_table_->data;
+    const uint64_t nb = ple_table_->nbytes;
+    if (!p || !nb || !f_.maps(p, nb)) return;
+    const uint64_t N = tp_on() ? (uint64_t)std::max(1, opt.tp_size) : 1;
+    const uint64_t cap = xc_ ? xc_->st.ram_cap() : 0, used = xc_ ? xc_->st.ram_bytes() : 0;
+    const uint64_t tier_left = (cap > used ? cap - used : 0) * N, ckpt = ckpt_cap_ * N;
+    const uint64_t avail = plat::ram_available(), plan = tier_left + ckpt, need = nb + (4ull << 30);
+    if (ple_warm_env() < 0 && (avail < plan || avail - plan < need)) {
+      constexpr double G = 1073741824.0;
+      zlog::eprintf("inferzero: PLE table not warmed: %.1f GiB of RAM free after the load less %.1f planned (the RAM "
+                    "tier's part not filled yet %.1f, prompt checkpoints %.1f), %.1f needed (the table and 4 for the "
+                    "system); its rows are read from the SSD as they are needed (ARC_PLE_WARM=1 warms it anyway)\n",
+                    avail / G, plan / G, tier_left / G, ckpt / G, need / G);
+      return;
+    }
+    ple_warm_stop_ = false;
+    try {
+      ple_warm_ = std::thread([this, p, nb] {
+        plat::io_background_this_thread();
+        const auto t0 = hclk::now();
+        constexpr uint64_t step = 64ull << 20, pg = 4096;
+        for (uint64_t o = 0; o < nb; o += step) {
+          if (ple_warm_stop_.load(std::memory_order_relaxed)) {  // (the engine closes: unload, model switch, exit)
+            zlog::eprintf("inferzero: PLE table warm-up stopped as the model closed: %.1f of %.1f GB in %.1f s\n",
+                          o / 1e9, nb / 1e9, hms(t0) / 1e3);
+            return;
+          }
+          const uint64_t n = std::min(step, nb - o);
+          plat::prefetch_mapped(p + o, n);
+          // (a byte a page: Linux's MADV_WILLNEED only starts the reads; a page that cannot be read ends the pass)
+          for (uint64_t q = o; q < o + n; q += pg) {
+            uint8_t b;
+            if (!plat::guarded_copy(&b, p + q, 1)) {
+              zlog::eprintf("inferzero: PLE table warm-up stopped: a page of the file could not be read\n");
+              return;
+            }
+          }
+        }
+        zlog::eprintf("inferzero: PLE table warmed: %.1f GB in %.1f s (ARC_PLE_WARM)\n", nb / 1e9, hms(t0) / 1e3);
+      });
+    } catch (const std::system_error&) {  // (no thread to be had: the rows are read as they are needed)
+    }
+  }
+  void ple_warm_join() {
+    ple_warm_stop_ = true;
+    if (ple_warm_.joinable()) ple_warm_.join();
+  }
   void ple_read_ahead(const int* tokens, int T) {
     if (!has_ple() || T <= 0) return;
     try {

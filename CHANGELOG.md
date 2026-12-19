@@ -1,6 +1,53 @@
 # Changelog
 
-## Unreleased
+## 2026-12-19: released as 2026.12.19.01
+
+- **Qwen4 / Flash Next: no slow cold reads of the PLE table where RAM allows:** the model's n-gram table (11.5 GB
+  for Qwen4) is read 16 random rows a token straight from the file, so new text read cold rows from the SSD at every
+  step (a Pro B70's --mtp run: 1,566 ms of rows against 16 ms with the same text repeated). After the load, a
+  background thread now reads the whole table once, in order, into the system's file cache, when the RAM free after
+  the load, less what the RAM tier and the prompt checkpoints may still take, holds it with 4 GB to spare; else one
+  line says why not. The cost: one read of the table per load (about 5 s on the laptop) and standby memory the system
+  takes back when it needs it, nothing reserved. On iGPUs it usually skips, since their weights take the same RAM;
+  `ARC_PLE_WARM=1` warms it anyway, `=0` never. The benchmark scripts (`bench/website_bench`, `bench/gpu_sweep`) run
+  with `=0` unless you set it. On the laptop the pass read the table in 16 s beside a GPU run, with no measurable
+  change in speed (its RAM cannot keep the table); a discrete card's numbers to follow.
+
+- **Faster drafted generation on the B-series (Arc B580 / B60 / B70) and Core Ultra 1st-gen iGPUs, the same text:**
+  with `--mtp`, the drafts now
+  read only the output head's 65,536 most common tokens by default instead of all 248,320 (the verification still
+  checks every draft against the whole vocabulary). On a Pro B70 (#122), Qwen4-35B-A3B fast mode: +9.6 % on a short
+  code prompt (139.9 -> 153.4 tok/s), +9 % after a 17K-token one; drafting 4.4 -> 2.1 ms a pass, acceptance 72.3 ->
+  70.0 %. On the laptop's Core Ultra 5 125H: +17 % on the code prompt (31.3 / 33.1 -> 37.8 tok/s), +11 % on a story
+  (19.2 / 20.4 -> 22.1 / 22.2). `ARC_MTP_VOCAB=0` drafts from the full head as before, `=N` sets another size; the
+  other GPU kinds keep the full head until measured.
+
+- **Faster long prompts for Qwen4 on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** the HC mixers' norms of a
+  prompt chunk (`hc_cnorm`, `hc_norm`) now read and write a lane's 16 values as one vector. On the laptop's Core
+  Ultra 5 125H, Qwen4-35B-A3B fast mode on a 4,466-token prompt: +8.6 % (493 -> 535 tok/s), `hc_cnorm` 36 % faster;
+  precise mode's `hc_cnorm` 32 % faster. The other GPU kinds keep the old form until measured: `ARC_HC_CNORM_VEC=1`
+  turns it on, `=0` off. `ARC_HC_CNORM_SLM=1` (off everywhere) also keeps the values in local memory between the
+  norm's two passes; slower on the laptop, for cards with other caches to measure. `--prof` now shows the bytes and
+  GB/s of both kernels.
+
+- **An expert tile that decodes its own weights (opt-in, bit for bit):** `ARC_MOE_W8_INLINE=1` runs a long prompt's
+  MoE experts through decode + GEMM without the separate `decode_w8` step: each work-group of the expert GEMM decodes
+  its expert's 16 rows into local memory and multiplies from there, so the 8-bit copy is never written to and read
+  back from memory. The logits are bit for bit the same. Off on every GPU: on the laptop's DP4a tiles it is slower
+  (Qwen4 fast, a 4K prompt: 329 tok/s at its best, `ARC_MOE_W8I_WY=16`, against 465); the B-series cards, which it
+  was written for, measure it.
+
+- **Faster drafted generation on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification pass's dense
+  products of 4,096 rows or fewer (Qwen4's `gemm_z`, its shared expert, `gemm_ssm_out`) now run 2 rows a sub-group
+  instead of 1. On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B with `--mtp`: fast mode +1.6 %, precise +3.9 %;
+  `gemm_z` 27 % faster. The other GPU kinds keep the rule until measured. `ARC_GEMV_MT_ROWS=1..8`, a test switch,
+  sets the rows of those products on any card.
+
+- **Faster drafted generation of MoE models on Xe-LPG iGPUs (Core Ultra 1st gen, bit for bit):** a verification
+  pass (2-8 tokens with MTP or DFlash2) now runs the experts' down projection with 8 rows a sub-group instead of 4,
+  in its one-pass form (Qwen4's fast mode, and the other MoE models). On the laptop's Core Ultra 5 125H, Qwen4-35B-A3B
+  fast with `--mtp`: `moe_down` -15 %, generation +2.2 %. Qwen4's precise mode keeps 4 (8 was slower there). The
+  other GPU kinds keep 4 until measured; `ARC_MOE_GR_DN_S=1..8` sets it on any card (`-1` or unset: the kind's).
 
 - **`ARC_HC_UP_RT=1` / `=2` (opt-in, bit for bit):** Qwen4's and Flash Next's verification passes (2-8 tokens with
   MTP or DFlash2) can run the up-mixer `hc_up1` in the single-token forms: every stream's sums first, and with `=2`

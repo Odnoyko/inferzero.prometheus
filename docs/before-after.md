@@ -81,6 +81,186 @@ That property is what every speed change is held to:
 
 ## Changes, newest first
 
+- **2026-12-19, the PLE table read into the file cache after a load (`ARC_PLE_WARM`; #122)**
+  (`zero/engine_flashnext.h` ple_warm_start / ple_warm_join, `src/platform.h` io_background_this_thread). Before:
+  Qwen4's and Flash Next's n-gram table (Qwen4: 11.5 GB, IQ4_NL) was read 16 random rows a token straight from the
+  file, so new text read cold rows from the SSD at every step; a Pro B70's `--mtp` run spent 1,566 ms on them against
+  16 ms with the same text repeated. After: a thread at background I/O priority reads the table once, in order, in
+  64 MB ranges, when the load is done. By default only where the RAM free after the load, less the RAM tier's part
+  not filled yet and the prompt checkpoints' cap, holds the table and 4 GiB more; `=1` always, `=0` never. The
+  logits do not change (the same rows, read earlier). The cost: one read of the table a load, standby memory the
+  system takes back, nothing committed; the engine's close stops it within one range (a line says how far it got).
+  The laptop's Core Ultra 5 125H (34 GB), Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp`, 256 tokens, texts not run before:
+
+  | run | `ARC_PLE_WARM` | PLE rows (host) | generation |
+  |---|---|---|---|
+  | text 1, cold | 0 | 303 ms | 23.57 tok/s |
+  | text 2, cold | 0 | 310 ms | 25.44 tok/s |
+  | text 5, 512 tokens | 1 | 499 ms | 31.18 tok/s |
+  | text 3 | 1 | 235 ms | 23.25 tok/s |
+  | text 4 | 1 | 196 ms | 23.99 tok/s |
+  | text 1 again | 0 | 217 ms | 23.53 tok/s |
+
+  The laptop does not show the gain: its PLE rows cost ~300 ms of a ~10 s run cold (~3 %), and the table does not
+  stay cached there. Beside a GPU run of 1,500 tokens the pass read 11.5 GB in 16.1 s, but with the iGPU's weights
+  and the expert cache in the same RAM the system dropped most of it again: free RAM stayed at 20.5 GB, the standby
+  list grew 0.7 GB, and a probe of 2,000 random rows afterwards read 118 us a row (310 us cold before, 0.13 us
+  cached). The 512-token run ended before the pass finished (the pass was stopped, without the line it has now).
+  Auto skips on the laptop: "8.1 GiB of RAM free after the load less 0.0 planned, 14.7 needed". The B70 owner's
+  machine (discrete card, the weights in VRAM) is where it is meant to help; measurements to follow there.
+
+- **2026-12-19, the MTP drafts from 65,536 rows of the output head by default on the B-series and Xe-LPG**
+  (`gemm::GpuDefaults::mtp_vocab`, `zero/engine_drafters.h` mtp_vocab_env; `ARC_MTP_VOCAB` still wins, 0 the full
+  head). Measured by a Pro B70's owner (#122, release .07, Windows): Qwen4-35B-A3B UD-Q4_K_XL fast, `--mtp --n 256`,
+  warm, A B C C B A, the same greedy text in every run.
+
+  | prompt | full head (unset) | `ARC_MTP_VOCAB=32768` | `=65536` |
+  |---|---|---|---|
+  | 53-token code, tok/s | 139.9 / 139.8 / 140.2 | ~153.1 | 153.1-153.7 (+9.6 %) |
+  | 16,951-token code, tok/s | 121.0 | 133.4 | 132.0 (+9 %) |
+
+  Drafting 4.4 -> 2.1 ms a pass; acceptance 72.3 -> 70.0 % on the short prompt. 65536 is kept over 32768 for the
+  drafts outside English and code (the laptop's story at 64K: 121 of 310 drafts kept, against 124 of 306 with the
+  full head). Output: the same text by construction (verification reads the whole vocabulary), as in every owner's
+  run. Memory: the reduced head's rows, about a quarter of the output head's bytes, on the card.
+
+  The laptop's Core Ultra 5 125H (Xe-LPG), Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp --n 256`, in the order unset 65536
+  65536 unset, the same text in all four runs of each prompt:
+
+  | prompt | unset | `=65536` | `=65536` | unset |
+  |---|---|---|---|---|
+  | code (`tests/draft_prompt_code.txt`), tok/s | 31.30 | 37.75 | 37.78 | 33.08 |
+  | drafting, ms | 1,711 | 803 | 803 | 1,697 |
+  | story (`tests/draft_prompt_story.txt`), tok/s | 19.23 | 22.09 | 22.21 | 20.40 |
+
+  +17 % on code, +11 % on the story (acceptance 40.5 -> 39.0 % there). The other kinds keep the full head until
+  measured.
+
+- **2026-12-19, the HC mixers' prompt norms as 16-float vectors on Xe-LPG** (`zero/kernels/ops_flashnext.cl`
+  hc_norm_quant `-DHN_VEC`, `gemm::GpuDefaults::hc_cnorm_vec`; `ARC_HC_CNORM_VEC`; `-DHN_SLM`, `ARC_HC_CNORM_SLM`,
+  off). Qwen4-35B-A3B UD-IQ4_XS, a 4,466-token prompt, `--ctx 8192`, 60 s pauses, defaults otherwise.
+
+  | | old | vector | local memory |
+  |---|---|---|---|
+  | fast, prompt tok/s (A B C C B A) | 482.9 / 503.4 | 534.5 / 536.3 | 483.2 / 492.3 |
+  | fast, `hc_cnorm` / `hc_norm` ms (`--prof`) | 402.7 / 192.3 | 256.0 / 150.2 | 637.5 / 515.8 |
+  | precise, `hc_cnorm` / `hc_norm` ms (`--prof`) | 388.9 / 171.1 | 265.9 / 164.6 | 696.9 / 605.2 |
+
+  Fast +8.6 % with the vector form (the means 493.2 -> 535.4 tok/s); the local-memory form no faster (32 KiB a
+  work-group). Answers: the logits of 16 generated tokens after the prompt, identical bit for bit across the three
+  forms in fast and in precise mode. On by default on Xe-LPG; the other kinds keep the old form until measured.
+
+- **2026-12-19, the expert tile that decodes its own weights, opt-in** (`zero/kernels/gemm.cl` -DW8_INLINE with
+  `decode.cl`'s `w8_decode_sb` in front, the program "gemmw8i"; `zero/gemm/strategies/expert.h`
+  moe_gemm_w8i_ok / moe_gemm_w8i_kernel; `gemm::GpuDefaults::moe_w8_inline`, off on every kind; `ARC_MOE_W8_INLINE`,
+  `ARC_MOE_W8I_WY`). Before: decode + GEMM ran `decode_w8` (the experts' rows to the W8 form in memory), then the
+  tile. After, with =1: a work-group per (16 rows, expert) decodes the rows into local memory once, one barrier, then
+  its sub-groups take the expert's slot tiles; experts with no slots leave before any barrier. The laptop's Core Ultra
+  5 125H, decode + GEMM forced (`ARC_MOE_RG_MAX=0 ARC_MOE_GEMM_MIN=16`), logits of 16 tokens, =0 against =1: the same
+  bits for Qwen4-35B-A3B UD-IQ4_XS fast and precise at 256-token chunks and on a 4,466-token prompt, and for
+  Qwen3.6-35B-A3B UD-IQ4_XS (IQ3_S / IQ4_XS / Q6_K experts) at 256-token chunks; `gemm_check --stage experts` equal
+  on three routings; the same bits again with the local block reads (cl_intel_subgroup_local_block_io, the word a lane
+  form where a driver lacks it) at `ARC_MOE_W8I_WY` 4 / 8 / 16. Speed, Qwen4 fast, the 4,466-token prompt, time to
+  first token, no `--prof`; first with lane reads at WY 8, then with block reads:
+
+  | `ARC_MOE_W8_INLINE` | 0 | 1 | 1 | 0 |
+  |---|---|---|---|---|
+  | prompt tok/s, lane reads | 437.0 | 278.0 | 289.7 | 463.1 |
+
+  | Block reads: =, WY | 0 | 1, 4 | 1, 8 | 1, 16 | 1, 16 | 1, 8 | 1, 4 | 0 |
+  |---|---|---|---|---|---|---|---|---|
+  | prompt tok/s | 464.7 | 219.9 | 295.4 | 329.2 | 328.7 | 295.5 | 218.1 | 468.0 |
+
+  The block reads changed little; more sub-groups helped. Its likely limit: a work-group decodes its 16 rows with
+  only K / 256 x 16 work-items (one a row and superblock: 8 sub-groups' worth at K 2,048, 2 for the down projection's
+  K 512) while the rest wait at the barrier, and 37 KiB of local memory a group (the int8 words alone 32 KiB at K
+  2,048; splitting K would change the order of the sums). Precise mode at 256-token chunks, which decodes once a
+  pass: 140.0 against 57.1 tok/s.
+
+  `decode_w8` was 28 % of the profiled prompt time there (fast), 9 % precise, 62 % at 256-token chunks on Qwen3.6:
+  the share the tile takes over. Slower on the DP4a tile; the B-series to measure on their XMX tiles.
+
+- **2026-12-19, a verification pass's short dense GEMVs at 2 rows a sub-group on Xe-LPG**
+  (`zero/gemm/strategies/gemv.h` plan_gemv_mt, `gemm::GpuDefaults::gemv_mt_rows`; `ARC_GEMV_MT_ROWS`, a test switch).
+  Before: `gemv_mt` (2-8 rows, not `gemv_mt_v`) took 1 row a sub-group for matrices of 4,096 rows or fewer. After:
+  at least 2 on Xe-LPG (not Q6_K), the rule elsewhere. The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS,
+  `--mtp`, the code prompt, 256 tokens, `--prof-gen`, ms a verification pass:
+
+  | Fast mode, `ARC_GEMV_MT_ROWS` | rule | 2 | 4 | 2 | 4 | rule |
+  |---|---|---|---|---|---|---|
+  | tok/s | 29.27 | 29.44 | 26.76 | 29.80 | 26.98 | 29.03 |
+  | gemm_z (Q5_K, 4,096 rows) | 4.69 | 3.45 | 4.25 | 3.44 | 4.30 | 4.68 |
+  | the shared expert's gate + up + down (Q8_0) | 3.91 | 3.63 | 5.85 | 3.60 | 5.91 | 3.92 |
+  | gemm_ssm_out (Q8_0, 2,048 rows) | 4.19 | 4.12 | 6.76 | 4.06 | 6.83 | 4.19 |
+
+  `ARC_GEMV_WAVE=1` (rows by thread count): 28.46 tok/s, gemm_z 3.73, gemm_ssm_out 6.89. The precise mode, the
+  new default against `=1` (which also puts gemm_qkv's 8,192 rows at 1; the rule gives them 2), in the order 1 new
+  new 1: 20.94 / 21.85 / 21.97 / 21.23 tok/s (+3.9 %), gemm_z 8.45 / 6.48 / 6.46 / 8.46 ms. The logits the same
+  bit for bit in each mode (fast E34069E7ADC8, precise 579A47F3BE66), and one token's (plain decoding, no `--mtp`)
+  with `=4` equal to the default's (5E364036FD38). The new build's fast default: 30.41 tok/s, gemm_z 3.40 ms. Not
+  measured on dense models' verification passes (the same bits), nor on another kind (the rule there).
+
+- **2026-12-19, a verification pass's expert down rows by GPU kind, 8 on Xe-LPG in one pass**
+  (`zero/gemm/strategies/expert.h` plan_experts, `gemm::GpuDefaults::moe_gr_dn_rows` and `moe_gr_dn_rows_q2f`;
+  `ARC_MOE_GR_DN_S` now -1..8, -1 or unset the kind's). Before: `moe_down_q` with 2-8 rows took 4 rows a sub-group
+  on every kind (`-DGROWS=4`, set 2026-10-27 on Flash Next). After: 8 on Xe-LPG in the one-pass form, 4 in the
+  two-pass form (`-DQ2F`, Qwen4's precise mode) and on the other kinds. The laptop's Core Ultra 5 125H,
+  Qwen4-35B-A3B UD-IQ4_XS fast, `--mtp`, the code prompt, 256 tokens, `--prof-gen`, in the order 4 8 2 8 2 4:
+
+  | `ARC_MOE_GR_DN_S` | 4 | 8 | 2 | 8 | 2 | 4 |
+  |---|---|---|---|---|---|---|
+  | tok/s | 28.90 | 29.59 | 28.12 | 29.40 | 27.84 | 28.79 |
+  | Q4_K moe_down, ms | 850 | 720 | 1,052 | 723 | 1,051 | 852 |
+  | GB/s | 41.1 | 48.6 | 33.3 | 48.4 | 33.3 | 41.1 |
+
+  8 against 4: moe_down -15 %, +2.2 % tok/s. The logits of every run the same (E34069E7ADC8): a row's sums do not
+  depend on how many rows a sub-group holds; the new build's default gave E34069E7ADC8 too (29.59 tok/s, moe_down
+  720 ms). The precise mode, in the order 4 8 8 4: the same logits (579A47F3BE66), but moe_down 998 / 1,112 / 1,108 /
+  1,002 ms and 21.56 / 21.50 / 21.75 / 21.90 tok/s, so it keeps 4. Not measured on another kind (the 140T, Alchemist
+  and the B-series keep 4), nor on Flash Next (whose files do not fit on the laptop).
+
+- **2026-12-19, tried and dropped: the HC mixers' 1 / rms applied after hc_down1's sums (`ARC_HC_FAC`).** Over a
+  slice, dot(W, x * rinv * nw) = rinv * dot(W, x * nw): hc_down1 wrote its partial sums without the stream's 1 / rms
+  and each slice's sum of squares; hc_up1 built 1 / rms from them and scaled each partial sum. This removed
+  hc_combine_rms from a verification pass and the whole stream's re-sum from every hc_down1 work-group. Not on main:
+  branch `feat/hc-fac`, 26b72587 (local only). Anyone who tries it again needs these points:
+  - **Slower with drafting.** The laptop's Core Ultra 5 125H, Qwen4-35B-A3B UD-IQ4_XS, the code prompt, 256 tokens,
+    tok/s in the order A B B A (A: `=0`, B: `=1`):
+
+    | Mode | plain A | B | B | A | `--mtp` A | B | B | A |
+    |---|---|---|---|---|---|---|---|---|
+    | precise | 17.73 | 17.98 | 18.02 | 17.84 | 22.03 | 20.70 | 20.88 | 22.23 |
+    | fast | 19.08 | 19.38 | 19.60 | 19.50 | 29.55 | 26.17 | 26.29 | 29.57 |
+
+    Plain decoding about +1 % (within the drift), `--mtp` -6 % precise and -11 % fast.
+  - **Why:** a verification pass's hc_up1 went from 8.05 to 18.7 ms a run (81 launches), the scale of every partial
+    sum in its inner loop. hc_down1 saved about 0.1 ms and hc_combine_rms's 0.79 ms went. One token: hc_down1 1.50 ->
+    1.43 ms, hc_up1 1.33 -> 1.56 ms. A form that scales once per row after the sums might win back hc_up1's loss, but
+    hc_down1's saving is too small to pay for much.
+  - **KL rose** (`--kl-decode`, 480 positions, mean, max, top-1 without the reference's near-ties):
+
+    | Mode, text | `=0` | `=1` |
+    |---|---|---|
+    | precise, prose | 0.00367, 0.129, 99.1 % | 0.00381, 0.147, 99.1 % |
+    | precise, code | 0.00458, 0.127, 98.9 % | 0.00480, 0.124, 98.9 % |
+    | fast, prose | 0.01566, 0.371, 96.1 % | 0.01723, 0.713, 96.1 % |
+    | fast, code | 0.01945, 0.287, 94.7 % | 0.02229, 0.533, 95.3 % |
+
+  - **The drafted text differed from plain decoding** at `=1`, in both modes.
+  - Also dropped the same week: the verification rows' combine fused into hc_down1 (`ARC_HC_CFUSE_RT`, branch
+    `feat/hc-cfuse-rt`, 50e6ec73, local only). The logits were the same bit for bit, but net 1.5 % slower: a pass's
+    hc_down1 6.07 -> 8.58 ms and hc_up1 7.85 -> 9.58 ms, against the combine's 0.78 -> 0.02 ms.
+  - Also measured the same day, kept off: a verification pass's experts in tiles of one slot (`ARC_MOE_TM_SMALL=1`,
+    all TM 1) or 2, against the default 2 / 4 / 8 (Qwen4 fast, `--mtp`, the same run, in the order default 1 2 1
+    default). The logits the same bit for bit (E34069E7ADC8). tok/s 28.77 / 28.37 / 27.76 / 28.67 / 28.99; IQ4_XS
+    moe_gateup 1,149 / 1,306 / 1,345 / 1,304 / 1,156 ms (+13-16 %), moe_down 848 / 879 / 877 / 876 / 852 ms (+3 %):
+    the larger tiles share each weight read between their slots.
+  - Also measured the same day, kept at 1: a verification pass's gate / up rows a sub-group (`ARC_MOE_GR_GU=2` / `4`,
+    which also sets one token's and the prompt tiles' rows; the same run, in the order 1 2 4 2 4 1). The logits the
+    same bit for bit (E34069E7ADC8). IQ4_XS moe_gateup 1,211 / 1,220 / 1,389 / 1,161 / 1,347 / 1,155 ms: 2 rows even
+    with 1, 4 rows +17 % (each sub-group holds gate and up sums for every row and slot). tok/s 28.14 / 29.42 / 28.25 /
+    28.62 / 27.98 / 29.11, inside the drift. Unlike the down rows (above, 8 on Xe-LPG), no 2-8-row field was added.
+
 - **2026-12-18 (later), a verification pass's hc_up1 in the single-token forms, opt-in: `ARC_HC_UP_RT`**
   (`zero/engine_flashnext.h` hc_up_rt, `gemm::GpuDefaults::hc_up_rt` 0 on every kind). Before: the 2-8 rows of a
   verification pass built hc_up1 without `-DHC_UPN` and `-DHC_SHAPE`, which spilled there on the laptop's driver.
