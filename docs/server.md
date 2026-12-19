@@ -7,7 +7,7 @@
 ```powershell
 .\bin\serverz.exe -m C:\path\to\model.gguf --port 8090 --ctx auto --mtp --alias qwen3.8-27b
 .\bin\serverz.exe --help all       # every option with its default (--help alone: the common ones)
-.\bin\serverz.exe --list-models    # the models it can load (Hugging Face cache, %USERPROFILE%\.prometheus\models, model-dirs.txt), as JSON
+.\bin\serverz.exe --list-models    # the models it can load (Hugging Face cache, %USERPROFILE%\.inferzero\models, model-dirs.txt), as JSON
                                    # (--speech-reserve BYTES: each context as a running server with speech to text would size it,
                                    #  its /props speech_reserve_bytes; zero-server passes it for Pi's model list)
 ```
@@ -187,7 +187,7 @@
   prompt blocks that were complete stay processed. A reply the client drops after an abort or error costs nothing
   on the next request: the resume point sits at the start of the reply's turn header.
 - System-prompt cache: the state after a client's system prompt (Pi: ~4K tokens; it contains the project folder
-  and its `AGENTS.md`, so each project has its own) is saved to `%USERPROFILE%\.prometheus\zero\prefix\<model>` the first
+  and its `AGENTS.md`, so each project has its own) is saved to `%USERPROFILE%\.inferzero\zero\prefix\<model>` the first
   time it is processed, written in the background, and loaded when a request starts with it while the server holds
   something else: after a server start, a model switch or another project's conversation. Pi's are kept per project
   folder (read from the `<cwd>` section of its system prompt): each folder keeps its 2 latest versions, which other
@@ -216,15 +216,15 @@
   chunk's matrix products while the GPU computes the rest, through Level Zero alone (Qwen3.8 27B and Gemma 4 12B;
   generation unchanged). Where it pays off, how it is turned on and off, and the results:
   [docs/npu-experiment.md](npu-experiment.md).
-- Several GPUs (`--gpus N`, prometheus): `--split tensor` (the default: every layer cut over the GPUs) or `--split
+- Several GPUs (`--gpus N`, inferzero): `--split tensor` (the default: every layer cut over the GPUs) or `--split
   layer` (each GPU a range of layers, also for unlike cards; without `--tensor-split` the shares follow each GPU's
   free memory, since 2026-12-10); `--tensor-split 3,1` gives the GPUs shares of your own ([multi-gpu.md](multi-gpu.md)).
 - Copy drafting (`--copy-draft`): drafts copied from an earlier place in the context where the last tokens appear,
   for edits of code or text already in the conversation ([options.md](options.md#copy-drafting---copy-draft)).
-- The log: `--log-dir D` puts the log file in D (default `~/.prometheus/logs`, [logging.md](logging.md)); runz has
+- The log: `--log-dir D` puts the log file in D (default `~/.inferzero/logs`, [logging.md](logging.md)); runz has
   `--clear-hang` (deletes the GPU hang marker, [gpu-failsafe.md](gpu-failsafe.md)) and `--must-fit` (exit code 6 when
   the model and the context do not fit the GPU share).
-- Conversation slots (`--slots N`, prometheus): the server holds N conversations, each with its own KV cache and
+- Conversation slots (`--slots N`, inferzero): the server holds N conversations, each with its own KV cache and
   states; requests in different slots take turns step by step (by GPU time), so two clients answer at the same
   time. When several are generating, their next tokens and drafts run in one engine pass (Qwen dense and MoE, Gemma
   4, and Flash Next without a drafter; logits bit-identical to each slot alone; `ARC_NO_BATCH=1`: turns only). Each
@@ -232,7 +232,7 @@
   fails ends its requests and starts their conversations over. Use and speeds:
   [USAGE.md, section 3](../USAGE.md#3-managing-the-server).
 - Session cache: when a request belongs to another conversation (a new Pi session, or switching back to an older
-  one), the server saves the conversation it holds to disk (KV cache, DeltaNet states; `%USERPROFILE%\.prometheus\zero\sessions`)
+  one), the server saves the conversation it holds to disk (KV cache, DeltaNet states; `%USERPROFILE%\.inferzero\zero\sessions`)
   and loads a saved one that matches the request, instead of processing its whole prompt again. New conversations
   resume after the system prompt they share (Qwen: a recurrent-state snapshot there, kept in host memory). Saving
   and loading take about a second; outputs are identical to never switching. `--session-cache-gb N` (the server's default 0 = off; zero-server / zero-pi and the launcher start it with 8 GB,
@@ -240,7 +240,7 @@
   saved conversations go first (oldest first), then this model's least recently used ones; `zero-server clear-cache` deletes them all. `zero-server stop` /
   `restart` and a model switch save the conversation the server holds first (`POST /sessions/save`), so it is
   loaded afterwards instead of processed again; only a server that is killed loses it.
-- Qwen turn snapshot (prometheus): the Qwen templates drop the reasoning of earlier turns as soon as the user
+- Qwen turn snapshot (inferzero): the Qwen templates drop the reasoning of earlier turns as soon as the user
   writes again, so the server also snapshots the start of the last assistant turn and a new message only processes
   that turn again, not the whole conversation. `--preserve-thinking` (Qwen3.6; Qwen3.8 always does) keeps earlier
   reasoning in the prompt instead: nothing is processed again, the context fills faster.
@@ -248,7 +248,7 @@
   (`nextn` tensors). Gemma 4: the assistant drafter `mtp-*.gguf` next to the model (found automatically), which
   reads the main model's KV cache. The drafts are verified in one main-model pass and the next token is still
   sampled from the model's distribution, so the output is unchanged (checked: identical answers at every draft
-  count). `--mtp-drafts N`: prometheus 1–7 (default 7 for the 27B, 3 for it on the B-series cards, 7 whenever
+  count). `--mtp-drafts N`: inferzero 1–7 (default 7 for the 27B, 3 for it on the B-series cards, 7 whenever
   DFlash2 drafts, 5 for the 35B, 3 for the 4B and Flash Next, 2 for the 9B; Gemma 4's drafters always draft 3).
   `--mtp-min-p P` (as runz's): a further draft only while the MTP block gives the last one at least this probability
   (default 0.5; lower drafts more, higher fewer). The output is the same at any value.
@@ -268,7 +268,7 @@
   log says when drafting goes off or on again, and each request's line how many steps ran without drafts. Which
   steps draft is all that changes: drafts are verified as before, so the answers are the same. `ARC_MTP_AUTO=0`
   drafts at every step, as before.
-- `--dflash DIR` (prometheus: `serverz`, `runz`): speculative decoding with a DFlash2 block drafter, `DIR` being
+- `--dflash DIR` (inferzero: `serverz`, `runz`): speculative decoding with a DFlash2 block drafter, `DIR` being
   the folder with its `config.json` and `model.safetensors` (the snapshot folder of `hf download
   z-lab/Qwen3.8-27B-DFlash2` for the 27B, `hf download incoai/Qwen3.6-35B-A3B-DFlash2` for the 35B). It drafts a
   block of 7 tokens per pass from the main model's hidden states. The model's MTP block stays loaded and each step
@@ -291,7 +291,7 @@
 - During a prompt, streaming responses carry `: prefill N/M` progress comments (also shown in the web UI): one at once,
   with the part taken from the cache as N, then as the GPU finishes layers, at most ~7 a second (a split model: after
   each piece of the prompt).
-- Qwen3.8 Flash Next (prometheus only): pass the first part (`...-IQ3_S-00001-of-00002.gguf`) with `-m`; part 2
+- Qwen3.8 Flash Next (inferzero only): pass the first part (`...-IQ3_S-00001-of-00002.gguf`) with `-m`; part 2
   must sit next to it (or use the packaged single file); context up to 262,144 with `--ctx`. The precise mode is
   the default since 2026-11-22 (KL under 0.015); `--fast` (or `ARC_FN_PRECISE=0`) is the opt-in fast mode, prompts
   ~1.7x as fast and less exact on markdown and code (KL up to ~0.05). Its MTP head comes as a file of its own
@@ -311,10 +311,10 @@ Manual configuration, if you prefer: add a provider to `~/.pi/agent/models.json`
 ```json
 {
   "providers": {
-    "prometheus": {
+    "inferzero": {
       "baseUrl": "http://127.0.0.1:8090/v1",
       "api": "openai-completions",
-      "apiKey": "prometheus",
+      "apiKey": "inferzero",
       "models": [
         { "id": "qwen3.8-27b", "reasoning": true, "input": ["text"], "contextWindow": 86016, "maxTokens": 86016,
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
@@ -326,7 +326,7 @@ Manual configuration, if you prefer: add a provider to `~/.pi/agent/models.json`
 }
 ```
 
-then `pi --model prometheus/qwen3.8-27b --thinking low` (Pi sends the reasoning effort and budget; without an
+then `pi --model inferzero/qwen3.8-27b --thinking low` (Pi sends the reasoning effort and budget; without an
 effort the Qwen3.8 template thinks at `xhigh`, which can take very long on a laptop).
 
 ## CLI

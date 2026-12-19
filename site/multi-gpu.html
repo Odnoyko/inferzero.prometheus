@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>prometheus on several GPUs: when it helps, and direct copies on Linux (P2PDMA)</title>
-<meta name="description" content="How to split one model over several Intel Arc GPUs with prometheus, when it is faster, and how to turn on direct GPU-to-GPU copies (P2PDMA) on Linux for the best speed.">
+<title>inferzero on several GPUs: when it helps, and direct copies on Linux (P2PDMA)</title>
+<meta name="description" content="How to split one model over several Intel Arc GPUs with inferzero, when it is faster, and how to turn on direct GPU-to-GPU copies (P2PDMA) on Linux for the best speed.">
 <meta name="color-scheme" content="light">
-<meta property="og:title" content="prometheus: free, open-source AI on your Intel PC">
+<meta property="og:title" content="inferzero: free, open-source AI on your Intel PC">
 <meta property="og:description" content="Run Qwen3.8, Qwen4, Gemma 4, Inkling 2 and DeepSeek-V4.1-Flash on Intel Core Ultra graphics and Arc cards. Free, open source, no cloud.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://rizagp.github.io/inferzero/banner.png">
@@ -22,7 +22,7 @@
 
 <header>
   <div class="wrap">
-    <a class="brand" href="index.html" aria-label="prometheus, home page"><svg class="mark" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true"><rect class="l" x="1.5" y="1.5" width="13" height="13" rx="3"/><rect class="l" x="17.5" y="1.5" width="13" height="13" rx="3"/><rect class="l" x="33.5" y="1.5" width="13" height="13" rx="3"/><rect class="l" x="49.5" y="1.5" width="13" height="13" rx="3"/><rect class="d" x="1.5" y="17.5" width="13" height="13" rx="3"/><rect class="d" x="17.5" y="17.5" width="13" height="13" rx="3"/><rect class="l" x="33.5" y="17.5" width="13" height="13" rx="3"/><rect class="d" x="49.5" y="17.5" width="13" height="13" rx="3"/><rect class="d" x="1.5" y="33.5" width="13" height="13" rx="3"/><rect class="l" x="17.5" y="33.5" width="13" height="13" rx="3"/><rect class="d" x="33.5" y="33.5" width="13" height="13" rx="3"/><rect class="d" x="49.5" y="33.5" width="13" height="13" rx="3"/><rect class="l" x="1.5" y="49.5" width="13" height="13" rx="3"/><rect class="l" x="17.5" y="49.5" width="13" height="13" rx="3"/><rect class="l" x="33.5" y="49.5" width="13" height="13" rx="3"/><rect class="l" x="49.5" y="49.5" width="13" height="13" rx="3"/></svg>prometheus</a>
+    <a class="brand" href="index.html" aria-label="inferzero, home page"><svg class="mark" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true"><rect class="l" x="1.5" y="1.5" width="13" height="13" rx="3"/><rect class="l" x="17.5" y="1.5" width="13" height="13" rx="3"/><rect class="l" x="33.5" y="1.5" width="13" height="13" rx="3"/><rect class="l" x="49.5" y="1.5" width="13" height="13" rx="3"/><rect class="d" x="1.5" y="17.5" width="13" height="13" rx="3"/><rect class="d" x="17.5" y="17.5" width="13" height="13" rx="3"/><rect class="l" x="33.5" y="17.5" width="13" height="13" rx="3"/><rect class="d" x="49.5" y="17.5" width="13" height="13" rx="3"/><rect class="d" x="1.5" y="33.5" width="13" height="13" rx="3"/><rect class="l" x="17.5" y="33.5" width="13" height="13" rx="3"/><rect class="d" x="33.5" y="33.5" width="13" height="13" rx="3"/><rect class="d" x="49.5" y="33.5" width="13" height="13" rx="3"/><rect class="l" x="1.5" y="49.5" width="13" height="13" rx="3"/><rect class="l" x="17.5" y="49.5" width="13" height="13" rx="3"/><rect class="l" x="33.5" y="49.5" width="13" height="13" rx="3"/><rect class="l" x="49.5" y="49.5" width="13" height="13" rx="3"/></svg>inferzero</a>
     <nav aria-label="Main">
       <a href="install.html">Install</a>
       <a href="results.html">Results</a>
@@ -41,7 +41,7 @@
 
 <div class="wrap hero small" id="top">
   <h1>Several GPUs</h1>
-  <p class="lead">prometheus can split one model over 2 to 4 Intel GPUs. By default each card holds part of every layer, and the cards add their results together after each layer; it can also give each card whole layers. This page says when that is worth it, how to start it, and how to make the cards talk to each other directly on Linux, which is where most of the speed comes from.</p>
+  <p class="lead">inferzero can split one model over 2 to 4 Intel GPUs. By default each card holds part of every layer, and the cards add their results together after each layer; it can also give each card whole layers. This page says when that is worth it, how to start it, and how to make the cards talk to each other directly on Linux, which is where most of the speed comes from.</p>
   <nav class="jump" aria-label="On this page">
     <a href="#when">When it helps</a><a href="#run">How to run it</a><a href="#check">Check your setup</a><a href="#p2pdma">Turn on P2PDMA</a><a href="#hardware">Slots and BIOS</a><a href="#verify">Confirm it works</a>
   </nav>
@@ -93,7 +93,7 @@
     <p>On Linux, Intel's <code>xe</code> driver lets one GPU read another's memory only when the kernel was built with <code>CONFIG_PCI_P2PDMA</code>. Without it, everything still works, but every sum takes the detour through host memory. Two quick checks:</p>
 <pre>grep P2PDMA /boot/config-$(uname -r)          # want: CONFIG_PCI_P2PDMA=y
 zcat /proc/config.gz | grep P2PDMA            # if the first file is missing</pre>
-    <p>Then, from the prometheus folder, <code>./bin/mgpu_probe</code> times every pair of GPUs. The <code>peer</code> column says whether the driver allows direct copies, and the rows compare direct copies with copies through host memory:</p>
+    <p>Then, from the inferzero folder, <code>./bin/mgpu_probe</code> times every pair of GPUs. The <code>peer</code> column says whether the driver allows direct copies, and the rows compare direct copies with copies through host memory:</p>
 <pre>pair     peer   path                     20 KB (us)   40 MB (ms)       GB/s
 0 -> 1   yes    direct, copy engine            13.4         8.68        4.8
 0 -> 1   yes    via host, copy engine          18.4        14.46        2.9</pre>
@@ -150,9 +150,9 @@ grep P2PDMA .config        # must still say =y</pre>
 <section id="verify">
   <div class="wrap">
     <h2>Confirm it works</h2>
-    <p>At load, prometheus times every link and picks the faster path for the sums. Its log says which:</p>
-<pre>prometheus: links: GPU 0 -> host 12.1 GB/s, host -> GPU 0 11.8 GB/s, -> GPU 1 13.0 GB/s
-prometheus: the GPUs' sums go straight from GPU to GPU (13.0 GB/s directly against 11.8 through host memory)</pre>
+    <p>At load, inferzero times every link and picks the faster path for the sums. Its log says which:</p>
+<pre>inferzero: links: GPU 0 -> host 12.1 GB/s, host -> GPU 0 11.8 GB/s, -> GPU 1 13.0 GB/s
+inferzero: the GPUs' sums go straight from GPU to GPU (13.0 GB/s directly against 11.8 through host memory)</pre>
     <p>To compare both paths yourself, run the same benchmark with each forced:</p>
 <pre>ARC_TP_P2P=1 ./bin/runz &lt;model.gguf&gt; --gpus 2 --bench-pp 4096 --n 128   # direct
 ARC_TP_P2P=0 ./bin/runz &lt;model.gguf&gt; --gpus 2 --bench-pp 4096 --n 128   # through host memory</pre>
@@ -167,7 +167,7 @@ ARC_TP_P2P=0 ./bin/runz &lt;model.gguf&gt; --gpus 2 --bench-pp 4096 --n 128   # 
 
 <footer>
   <div class="wrap">
-    <div>prometheus · Apache 2.0 · <span class="mono">release 2026.12.18.07</span><br>An independent project, not made or endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
+    <div>inferzero · Apache 2.0 · <span class="mono">release 2026.12.18.07</span><br>An independent project, not made or endorsed by Intel. Intel and Arc are trademarks of Intel Corporation or its subsidiaries.</div>
     <div><a href="https://github.com/rizagp/inferzero">GitHub</a> · <a href="https://github.com/rizagp/inferzero/releases">Releases</a> · <a href="https://github.com/rizagp/inferzero/blob/main/USAGE.md">Usage guide</a> · <a href="https://github.com/rizagp/inferzero/blob/main/CHANGELOG.md">Changelog</a> · <a href="help.html#sponsor">Sponsor</a></div>
   </div>
 </footer>

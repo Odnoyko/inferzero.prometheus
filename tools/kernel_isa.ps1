@@ -12,7 +12,7 @@
 # below. ocloc carries its own compiler version, which can differ slightly from the one in the graphics driver.
 # -DriverIgc (2026-12-04): compile with the installed graphics driver's compiler instead of ocloc's own, for any
 # -Device: oneAPI's ocloc front end with the driver's IGC and front-end libraries (igc*.dll, igdfcl64.dll,
-# opencl-clang264.dll from its DriverStore folder), copied once into %TEMP%\prometheus-ocloc-driver-<version>. The
+# opencl-clang264.dll from its DriverStore folder), copied once into %TEMP%\inferzero-ocloc-driver-<version>. The
 # Windows drivers spill kernels that ocloc 26.40 builds clean: attn_fx on bmg-g21 158 scratch messages with driver
 # 32.0.101.9175's compiler, as B60 / B70 / B390 owners on Windows reported, 0 with ocloc's. The device need not be
 # present; the compiler version is this laptop's driver's, which may differ from a user's.
@@ -27,7 +27,7 @@ if ($DriverIgc) {
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
   if (-not $igc) { "no Intel graphics driver compiler (igc-default64.dll) in the DriverStore"; exit 1 }
   $ver = $igc.VersionInfo.FileVersion
-  $hyb = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-ocloc-driver-" + $ver)
+  $hyb = Join-Path ([IO.Path]::GetTempPath()) ("inferzero-ocloc-driver-" + $ver)
   if (-not (Test-Path -LiteralPath (Join-Path $hyb "ocloc.exe"))) {
     New-Item -ItemType Directory -Force $hyb | Out-Null
     $ob = Split-Path -Parent $ocloc

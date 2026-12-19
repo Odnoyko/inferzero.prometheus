@@ -19,11 +19,11 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $runz = Join-Path $root "bin\runz.exe"
-if (-not (Test-Path $runz)) { throw "bin\runz.exe not found (run from the prometheus folder)" }
+if (-not (Test-Path $runz)) { throw "bin\runz.exe not found (run from the inferzero folder)" }
 if (-not (Test-Path $Model)) { throw "model not found: $Model" }
 $vars = @("ARC_NPU_SHARE", "ARC_NPU_DOWN", "ARC_NPU_QKV")
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "prometheus-npu-try"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "inferzero-npu-try"
 New-Item -ItemType Directory $tmp -Force | Out-Null
 $text = Join-Path $root "USAGE.md"
 
@@ -52,7 +52,7 @@ $sets = [ordered]@{
   "on, shares x0.7" = @{ npu = "on"; e = (Shares 0.7) }
   "on, shares x1.3" = @{ npu = "on"; e = (Shares 1.3) }
 }
-"prometheus npu_try: $(Split-Path $Model -Leaf), $(Get-Date -Format s)"
+"inferzero npu_try: $(Split-Path $Model -Leaf), $(Get-Date -Format s)"
 & (Join-Path $root "bin\mgpu_probe.exe") 2>&1 | Select-String -Pattern "^\s+GPU \d+:" | ForEach-Object { $_.Line.Trim() }
 # (what the engine says about the NPU: found or not, the shares, the memory; the first run compiles its graphs)
 $o = Invoke-Runz "on" @{} @("--bench-pp", "$($Tokens[0])", "--n", "0")

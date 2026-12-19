@@ -36,7 +36,7 @@ struct ServeOpts {
   double prefix_gb = 8.0;  // all models' saved system prompts together (0 = no limit)
   int img_min = 0, img_max = 0;  // image tokens per image (0 = the encoder's default)
   bool budget_given = false;     // --budget: no automatic choice of resident weights
-  bool dflash_auto = true;       // prometheus, with MTP: a DFlash2 drafter found for the model drafts too (--no-dflash: not)
+  bool dflash_auto = true;       // inferzero, with MTP: a DFlash2 drafter found for the model drafts too (--no-dflash: not)
   size_t whisper_bytes = 0;      // GPU memory of the Whisper engine loaded before the model (--whisper): kept free
   Json whisper_props;            // its /props entry
   // --asr-slots: Qwen3-ASR parts decoded together (1-4; each slot past the first ~0.55 GiB of GPU memory, faster only
@@ -149,7 +149,7 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   auto L = std::make_unique<Loaded>();
   L->alias = alias;
   L->path = model;
-  zlog::eprintf("prometheus-server: loading %s\n", model.c_str());
+  zlog::eprintf("inferzero-server: loading %s\n", model.c_str());
   // (an iGPU's share on Linux counts the RAM available now, the model before this one unloaded: the catalog's plans
   //  (--ctx auto) and the engine's count the same figure in this load. #127)
   Engine::note_ram_available();
@@ -570,7 +570,7 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   std::string mmproj = so.mmproj;
   if (!eng.hp.gemma && mmproj != "-") {
     // Qwen (dense and MoE) and Inkling 2: --mmproj, or the model's own mmproj-*.gguf next to it (model_mmprojs) with a
-    // projector prometheus runs
+    // projector inferzero runs
     if (mmproj.empty()) mmproj = own_mmproj(model);
     if (!mmproj.empty()) {
       try {
@@ -674,15 +674,15 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   //  same model had saved in its fast mode as unreadable. Audit 2026-11-14)
   const bool saveable = eo.attn_int8 && L->eng->opt.attn_int8;
   if (eo.attn_int8 && !saveable && (so.prefix_cache || so.sess_gb > 0))
-    zlog::eprintf("prometheus: the system-prompt cache and saved conversations are off for this model (precise mode: float attention)\n");
-  if (so.prefix_cache && saveable) {  // %USERPROFILE%\.prometheus\prefix\<model>-<size>[<layout>]
+    zlog::eprintf("inferzero: the system-prompt cache and saved conversations are off for this model (precise mode: float attention)\n");
+  if (so.prefix_cache && saveable) {  // %USERPROFILE%\.inferzero\prefix\<model>-<size>[<layout>]
     std::error_code ec;
     const std::filesystem::path mp(model);
     srv.open_prefix_cache(plat::path_narrow(app_dir()) + ARC_DATA "prefix/" + mp.stem().string() + "-" +
                           std::to_string(std::filesystem::file_size(mp, ec)) + layout, so.prefix_gb);
   }
   if (so.sess_gb > 0 && saveable) {
-    // saved conversations of this model file: %USERPROFILE%\.prometheus\sessions\<model>-<size>
+    // saved conversations of this model file: %USERPROFILE%\.inferzero\sessions\<model>-<size>
     std::error_code ec;
     const std::filesystem::path mp(model);
     std::string dir = so.sess_dir;

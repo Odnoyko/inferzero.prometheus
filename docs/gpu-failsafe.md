@@ -42,7 +42,7 @@ Written after two forced restarts of the development laptop on 2026-11-23. A new
 ## Goals
 
 1. A hang is noticed, named (the kernel and the program), and the process ends in seconds, not never.
-2. One hang stays one hang: nothing in prometheus starts GPU work again until the machine restarts.
+2. One hang stays one hang: nothing in inferzero starts GPU work again until the machine restarts.
 3. Errors are handled the same way everywhere: what can be recovered is caught where the work started; what can't ends the process with a clear message and a distinct exit code.
 4. No cost on the normal path: the same results bit for bit, and no measurable time.
 
@@ -130,7 +130,7 @@ The server answers the requests still open with `503 GPU failure: <kind>` before
 
 ## 4. The hang marker: one hang stays one
 
-The file is `%USERPROFILE%\.prometheus\gpu_hang.txt` (on Linux `~/.prometheus/gpu_hang.txt`), written atomically (a temporary file, then a rename), as `key=value` lines:
+The file is `%USERPROFILE%\.inferzero\gpu_hang.txt` (on Linux `~/.inferzero/gpu_hang.txt`), written atomically (a temporary file, then a rename), as `key=value` lines:
 
 ```
 time=2026-11-23T03:51:40Z
@@ -158,7 +158,7 @@ elapsed_s=84.2
 - **The boot id:** on Linux `/proc/sys/kernel/random/boot_id`. On Windows the boot time (now minus `GetTickCount64`), counted as the same boot within ±2 minutes.
 - **The check:** every program built on `clrt.h` checks the marker when it opens the device, before creating a queue. A marker from this boot means it refuses, exit code 3:
 
-  `prometheus: a GPU hang at 03:51 in attn_x8 (attn_bench): restart the computer before using the GPU again (or delete <path>, or set ARC_IGNORE_HANG=1)`
+  `inferzero: a GPU hang at 03:51 in attn_x8 (attn_bench): restart the computer before using the GPU again (or delete <path>, or set ARC_IGNORE_HANG=1)`
 - **Clearing it:** a restart clears it by itself (a marker from an older boot is deleted with an info line). A marker
   more than 12 hours old (its `time=`) is stale and is deleted too (`kStaleS`; on Windows Fast Startup keeps the time
   since boot over a "Shut down"). `runz --clear-hang` deletes it.
@@ -196,7 +196,7 @@ llama.cpp ran on the same card minutes later, while our marker asked for a resta
     and the developer clears the marker by hand.
 - **The driver's job timeout:** `xe` reads it per engine from
   `/sys/class/drm/card*/device/tile0/gt0/engines/ccs*/job_timeout_ms` (root can raise it). A kernel that runs longer
-  is reset as a hang. A very long prompt chunk on a slow card can reach it; prometheus's own wait limit
+  is reset as a hang. A very long prompt chunk on a slow card can reach it; inferzero's own wait limit
   (`ARC_GPU_WAIT_S`) is separate.
 - **With several GPUs:** the marker names the card whose wait failed (its `pci=`), so the probe tests that card,
   whichever GPU 0 is.
@@ -211,7 +211,7 @@ For our own GPU tests, mostly the laptop's:
 
 1. **Refuses to start** when the marker is from this boot and at most 12 hours old (as the engine counts it; both
    guards since #130, where `gpu_guard.sh` refused on a day-old record the engine had stopped counting), or when
-   another GPU job is running. That means one of the GPU programs (`runz`, `serverz`, `attn_bench`, `xw_peak`, `gpu_bench`, `ref_forward`), or a lock file `~/.prometheus/gpu_guard.lock` held by a live PID. A lock whose PID is gone is stale and is removed.
+   another GPU job is running. That means one of the GPU programs (`runz`, `serverz`, `attn_bench`, `xw_peak`, `gpu_bench`, `ref_forward`), or a lock file `~/.inferzero/gpu_guard.lock` held by a live PID. A lock whose PID is gone is stale and is removed.
 2. **Keeps the machine and the screen awake** for the run: `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)`, a request of this process only, not a settings change. Released at the end, also on Ctrl+C (`try / finally`). On Linux, `systemd-inhibit` when it is there. It is tried once first: over SSH polkit can refuse it, and in a container there may be no system bus. When it is refused, the run goes on without it and one warning line says so.
 3. **Runs the command** with its output to the console and a log file, and returns its exit code.
 4. **On timeout:** kills the process tree. If it is still alive 10 s later (stuck in the driver), it writes the marker with `kind=hang, killed=no` and says so; no further runs start.

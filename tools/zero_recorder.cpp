@@ -39,8 +39,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr int kRate = 48000;
-const wchar_t* kStopEvent = L"Local\\prometheus-recorder-stop";
-// (the name before the rename to prometheus, 2026-11-10: a recording an older exe started is still found and stopped)
+const wchar_t* kStopEvent = L"Local\\inferzero-recorder-stop";
+// (the name before the rename to inferzero, 2026-11-10: a recording an older exe started is still found and stopped)
 const wchar_t* kStopEventOld = L"Local\\arcinferzero-recorder-stop";
 HANDLE open_stop(DWORD access) {
   HANDLE e = OpenEventW(access, FALSE, kStopEvent);
@@ -421,7 +421,7 @@ int usage(int code = 1) {
           "  --no-mic    no microphone track (the meeting's sound only)\n"
           "  --title     the recording's name in the file name (default \"meeting\")\n"
           "  --seconds   stop by itself after N seconds (default: no limit)\n"
-          "Writes %%USERPROFILE%%\\.prometheus\\recordings\\<date> <title>.wav (ARC_DATA_DIR\\recordings when set);\n"
+          "Writes %%USERPROFILE%%\\.inferzero\\recordings\\<date> <title>.wav (ARC_DATA_DIR\\recordings when set);\n"
           "when it stops, the server transcribes it (the Meetings tab), now or at its next start.\n");
   return code;
 }

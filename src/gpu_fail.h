@@ -5,7 +5,7 @@
 //   for a hang or a lost device, then _Exit with the kind's code: 3 a hang (a wait past ARC_GPU_WAIT_S), 4 a lost
 //   device, 5 another Level Zero failure mid-work (1 stays an error as before). No GPU call after the fault: the
 //   driver's cleanup can hang, so no exit(), no destructors, no diagnostics that ask the GPU.
-// - The marker, %USERPROFILE%\.prometheus\gpu_hang.txt (~/.prometheus on Linux; the data folder, ARC_DATA_DIR when
+// - The marker, %USERPROFILE%\.inferzero\gpu_hang.txt (~/.inferzero on Linux; the data folder, ARC_DATA_DIR when
 //   set): key=value lines with this boot's id. Every program on clrt.h checks it before it starts the GPU and
 //   refuses with code 3 while it is from this boot; a marker from an older boot is deleted. runz --clear-hang deletes
 //   it, ARC_IGNORE_HANG=1 runs anyway. A marker that cannot be read is ignored with a warning, never taken for a hang.
@@ -51,7 +51,7 @@ inline std::string program() {
   const size_t s = p.find_last_of("/\\");
   if (s != std::string::npos) p = p.substr(s + 1);
   if (p.size() > 4 && (p.compare(p.size() - 4, 4, ".exe") == 0 || p.compare(p.size() - 4, 4, ".EXE") == 0)) p.resize(p.size() - 4);
-  return p.empty() ? "prometheus" : p;
+  return p.empty() ? "inferzero" : p;
 }
 
 // this boot's id: Linux's boot_id; on Windows the boot time in seconds since 1970 (now minus the time since boot),
@@ -206,17 +206,17 @@ inline void probe_done(bool ok, const char* why = "did not run correctly") {
   std::map<std::string, std::string>& kv = pending_probe;
   if (probe_clears(probe_allowed(kv, kLinux), ok)) {
     plat::remove_file(marker_path());
-    LOG_WRN("prometheus: the GPU (%s) was reset by the driver after %s in %s at %s; a test fill and copy on it ran correctly, "
+    LOG_WRN("inferzero: the GPU (%s) was reset by the driver after %s in %s at %s; a test fill and copy on it ran correctly, "
             "so the marker was cleared\n", kv["pci"].c_str(), kv["kind"] == "lost" ? "a lost device" : "a hang",
             kv["kernel"].c_str(), kv["time"].c_str());
     kv.clear();
     return;
   }
-  LOG_ERR("prometheus: a GPU %s at %s in %s (%s), and a test on that GPU (%s) %s: restart the computer before "
+  LOG_ERR("inferzero: a GPU %s at %s in %s (%s), and a test on that GPU (%s) %s: restart the computer before "
           "using the GPU again (or delete %s, run runz --clear-hang, or set ARC_IGNORE_HANG=1)\n",
           kv["kind"].c_str(), kv["time"].c_str(), kv["kernel"].c_str(), kv["program"].c_str(), kv["pci"].c_str(), why,
           marker_path_text().c_str());
-  if (!kv["log"].empty()) LOG_ERR("prometheus: the log of that run: %s\n", kv["log"].c_str());
+  if (!kv["log"].empty()) LOG_ERR("inferzero: the log of that run: %s\n", kv["log"].c_str());
   fflush(stderr);
   _Exit(Hang);
 }
@@ -228,19 +228,19 @@ inline void check_marker() {
   if (!read_marker(kv)) return;
   const std::string path = marker_path_text();
   if (!kv.count("boot") || !kv.count("kind")) {
-    LOG_WRN("prometheus: %s cannot be read as a GPU hang marker: ignored (delete it to drop this warning)\n", path.c_str());
+    LOG_WRN("inferzero: %s cannot be read as a GPU hang marker: ignored (delete it to drop this warning)\n", path.c_str());
     return;
   }
   if (!same_boot(kv["boot"], boot_id())) {
     plat::remove_file(path.c_str());
-    LOG_INF("prometheus: a GPU %s marker from an earlier start of the computer (%s, %s in %s) deleted\n", kv["kind"].c_str(),
+    LOG_INF("inferzero: a GPU %s marker from an earlier start of the computer (%s, %s in %s) deleted\n", kv["kind"].c_str(),
             kv["time"].c_str(), kv["kernel"].c_str(), kv["program"].c_str());
     return;
   }
   const long long at = parse_utc(kv["time"]);
   if (at > 0 && (long long)std::time(nullptr) - at > kStaleS) {
     plat::remove_file(path.c_str());
-    LOG_INF("prometheus: a GPU %s marker more than 12 hours old (%s, %s in %s) deleted\n", kv["kind"].c_str(),
+    LOG_INF("inferzero: a GPU %s marker more than 12 hours old (%s, %s in %s) deleted\n", kv["kind"].c_str(),
             kv["time"].c_str(), kv["kernel"].c_str(), kv["program"].c_str());
     return;
   }
@@ -248,20 +248,20 @@ inline void check_marker() {
   if (when.size() >= 16) when = when.substr(11, 5) + " UTC";
   const char* ign = getenv("ARC_IGNORE_HANG");
   if (ign && atoi(ign) != 0) {
-    LOG_WRN("prometheus: a GPU %s at %s in %s (%s) since this computer started; ARC_IGNORE_HANG is set: running anyway\n",
+    LOG_WRN("inferzero: a GPU %s at %s in %s (%s) since this computer started; ARC_IGNORE_HANG is set: running anyway\n",
             kv["kind"].c_str(), when.c_str(), kv["kernel"].c_str(), kv["program"].c_str());
     return;
   }
   if (probe_allowed(kv, kLinux)) {  // (a discrete card under Linux: tested on it before anything else, probe_done)
-    LOG_WRN("prometheus: a GPU %s at %s in %s (%s) on %s since this computer started: testing that GPU before refusing\n",
+    LOG_WRN("inferzero: a GPU %s at %s in %s (%s) on %s since this computer started: testing that GPU before refusing\n",
             kv["kind"].c_str(), when.c_str(), kv["kernel"].c_str(), kv["program"].c_str(), kv["pci"].c_str());
     pending_probe = kv;
     return;
   }
-  LOG_ERR("prometheus: a GPU %s at %s in %s (%s): restart the computer (Restart, not Shut down) before using the GPU again (or delete %s, run "
+  LOG_ERR("inferzero: a GPU %s at %s in %s (%s): restart the computer (Restart, not Shut down) before using the GPU again (or delete %s, run "
           "runz --clear-hang, or set ARC_IGNORE_HANG=1)\n",
           kv["kind"].c_str(), when.c_str(), kv["kernel"].c_str(), kv["program"].c_str(), path.c_str());
-  if (!kv["log"].empty()) LOG_ERR("prometheus: the log of that run: %s\n", kv["log"].c_str());
+  if (!kv["log"].empty()) LOG_ERR("inferzero: the log of that run: %s\n", kv["log"].c_str());
   fflush(stderr);
   _Exit(Hang);
 }
@@ -278,7 +278,7 @@ inline void kernel_lines() {
   char line[512];
   int n = 0;
   while (fgets(line, sizeof line, p)) {
-    if (!n++) LOG_ERR("prometheus: the kernel's last lines (journalctl -k / dmesg):\n");
+    if (!n++) LOG_ERR("inferzero: the kernel's last lines (journalctl -k / dmesg):\n");
     zlog::raw("  %s", line);
   }
   pclose(p);
@@ -295,14 +295,14 @@ inline void kernel_lines() {
   }
   const char* kn = last_kernel.load();
   const std::string prog = program();
-  LOG_ERR("prometheus: GPU %s: %s (the last kernel launched: %s, in %s)\n", kind_name(k), detail.c_str(), kn ? kn : "none",
+  LOG_ERR("inferzero: GPU %s: %s (the last kernel launched: %s, in %s)\n", kind_name(k), detail.c_str(), kn ? kn : "none",
           prog.c_str());
   if (k == Hang || k == Lost) {
     if (write_marker(k, kn))
-      LOG_ERR("prometheus: no GPU work starts again until the computer restarts (marker %s; runz --clear-hang deletes it)\n",
+      LOG_ERR("inferzero: no GPU work starts again until the computer restarts (marker %s; runz --clear-hang deletes it)\n",
               marker_path_text().c_str());
     else
-      LOG_ERR("prometheus: the hang marker %s could not be written\n", marker_path_text().c_str());
+      LOG_ERR("inferzero: the hang marker %s could not be written\n", marker_path_text().c_str());
     kernel_lines();
   }
   fflush(stdout);

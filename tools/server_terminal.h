@@ -137,7 +137,7 @@ inline Result run(const std::string& command, const std::string& cwd, const std:
   } gone;
   gone.p.reserve(3);  // (no allocation between a file's making and its entry)
   auto tmp = [&gone](const char* name) {
-    gone.p.push_back(plat::temp_dir() + "/prometheus-" + name + "-XXXXXX");
+    gone.p.push_back(plat::temp_dir() + "/inferzero-" + name + "-XXXXXX");
     std::string& p = gone.p.back();
     const int fd = mkstemp(p.data());
     if (fd < 0) {

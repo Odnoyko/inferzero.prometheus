@@ -23,7 +23,7 @@ and since 2026-11-18 Docker and Kubernetes files (`docker/`; Docker has run on U
 | Loading the GPU runtimes | `zero/ze_min.h`, `src/cl_min.h`, `zero/clrt.h` (`LoadLibraryA`) | `dlopen` of `libze_loader.so.1` / `libOpenCL.so.1` |
 | Model files and the expert file | `src/gguf.h`, `zero/expert_store.h`, `zero/engine_drafters.h`, `src/whisper.h` (`CreateFileA` / `W`, `CreateFileMapping` / `MapViewOfFile`, unbuffered overlapped reads) | `open` + `mmap`; the expert stream with `O_DIRECT` + `pread` (or io_uring later) |
 | The GPU memory budget | `zero/clrt.h` `video_budget` (DXGI, the WDDM budget) | no WDDM: a discrete card's memory through Level Zero Sysman (`zesMemoryGetState`, which needs `zesInit`); an iGPU (no Sysman memory module) and WSL2 (no sysfs) from the free system RAM only; `--ctx auto` uses the same accounting |
-| Paths and the data folder | 21 files use `USERPROFILE` / `GetModuleFileName` | `$HOME/.prometheus`, `/proc/self/exe` |
+| Paths and the data folder | 21 files use `USERPROFILE` / `GetModuleFileName` | `$HOME/.inferzero`, `/proc/self/exe` |
 | Wide-character file names | 10 files (`std::wstring`, `_wfopen`) | UTF-8 paths directly |
 | Sockets | `src/http.h` and 7 more (Winsock: the server, web tools, image / audio fetches, the recorder) | BSD sockets: small differences (`close`, `poll`, errors) |
 | The terminal tool and MCP servers | `tools/server_terminal.h`, `tools/server_mcp.h` (`CreateProcess`, pipes, job objects, `CancelSynchronousIo`) | `posix_spawn` / `fork` + `exec`, pipes, a process group per child (`kill(-pgid)` for the whole tree), `poll` with time limits |
@@ -62,12 +62,12 @@ and since 2026-11-18 Docker and Kubernetes files (`docker/`; Docker has run on U
   aligned buffer, and a split model's shards free their kernels one at a time (Intel's Linux runtime crashed when two
   did at once; PR #24, chumbleyjl).
 - **2026-11-14: step 4, the package and a launcher.** `build.sh` (the g++ build line below, `-ldl` for glibc before
-  2.34); `scripts/make-package-linux.sh` makes `prometheus-<version>-linux-x64.tar.gz` (the tracked files plus
+  2.34); `scripts/make-package-linux.sh` makes `inferzero-<version>-linux-x64.tar.gz` (the tracked files plus
   `bin/runz`, `serverz`, `mgpu_probe` and `bin/PREBUILT.txt`, owned by root in the archive; since 2026-11-15 also
   `ref_forward` and `gpu_bench`, so `bench/website_bench.sh`'s KL runs on Linux; since 2026-12-07 also `membw_probe`
   and `clinfo`, which `bench/gemv_probe.sh` reads for the card's read rate and its name, driver and EUs, #121);
   `zero-launcher.sh`, a terminal launcher (bash and the system's
-  tools only: no Python since 2026-11-15, as the rest of prometheus): `--check` (CPU, Level Zero,
+  tools only: no Python since 2026-11-15, as the rest of inferzero): `--check` (CPU, Level Zero,
   OpenCL, libgomp, Intel's ICD, the render node or WSL's `/dev/dxg`, the `render` group, RAM), the catalog of
   `scripts/model-catalog.ps1` (`tests/check_catalog_sync.sh` keeps the two equal), downloads with curl (size and
   SHA-256 from the repository's headers), a port check, `serverz` started with the package as its working folder, the web UI

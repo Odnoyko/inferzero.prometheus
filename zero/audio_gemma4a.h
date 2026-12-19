@@ -1,4 +1,4 @@
-// prometheus: the Gemma 4 audio encoder (once a copy of the OpenCL engine's src/audio_gemma4a.h, removed 2026-10-20), built on zero/engine.h (Level Zero).
+// inferzero: the Gemma 4 audio encoder (once a copy of the OpenCL engine's src/audio_gemma4a.h, removed 2026-10-20), built on zero/engine.h (Level Zero).
 // Gemma 4 audio encoder of the small models (mmproj audio projector type gemma4a: E2B / E4B), the conformer on the
 // GPU. Matches llama.cpp tools/mtmd (models/gemma4a.cpp, mtmd_audio_preprocessor_gemma4a):
 //  - CPU: 16 kHz samples in clips of up to 30 s -> log-mel (semicausal padding, 320-sample Hann window in a 512-point
@@ -411,7 +411,7 @@ class AudioGemma4A : public GemmaAudioEncoder {
   void gemm(cl_mem A, int lda, const FW& w, cl_mem C, int ldc, int c_off, int M, int n) {
     if (!path_said_) {  // (E0, 2026-11-21: what this encoder's GEMMs run on, said once)
       path_said_ = true;
-      zlog::eprintf("prometheus: the audio encoder (Gemma 4): %s\n", e_.f16_path_name().c_str());
+      zlog::eprintf("inferzero: the audio encoder (Gemma 4): %s\n", e_.f16_path_name().c_str());
     }
     gemm::F16In a;
     a.A = A, a.lda = lda, a.w = w.w, a.K = w.K, a.N = w.N, a.C = C, a.ldc = ldc, a.c_off = c_off;

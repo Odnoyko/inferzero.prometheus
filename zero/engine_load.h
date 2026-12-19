@@ -9,7 +9,7 @@
     try {
       std::error_code ec;
       const fs::path abs = fs::weakly_canonical(fs::absolute(fs::path(dir)), ec);
-      LOG_INF("prometheus: kernels from %s\n", abs.string().c_str());
+      LOG_INF("inferzero: kernels from %s\n", abs.string().c_str());
       fs::path exe;
 #ifdef _WIN32
       std::vector<wchar_t> b(32768);
@@ -22,7 +22,7 @@
       for (const fs::path& own : {exe.parent_path().parent_path() / "zero" / "kernels", exe.parent_path() / "zero" / "kernels"}) {
         if (!fs::is_directory(own, ec)) continue;
         if (!fs::equivalent(own, abs, ec))
-          LOG_WRN("prometheus: these kernels are not the ones next to this program (%s): the program and its kernels may "
+          LOG_WRN("inferzero: these kernels are not the ones next to this program (%s): the program and its kernels may "
                   "come from different checkouts\n", own.string().c_str());
         return;
       }
@@ -80,13 +80,13 @@
     // (ARC_GDN_SPEC_FUSE=1, opt-in, off by default: bit for bit, said once on a real load)
     static std::atomic<bool> gdn_spec_said{false};
     if (!opt.dry && gdn_spec_fuse_on() && !gdn_spec_said.exchange(true))
-      LOG_INF("prometheus: ARC_GDN_SPEC_FUSE=1: verification GDN gates fused, conv history saved in update\n");
+      LOG_INF("inferzero: ARC_GDN_SPEC_FUSE=1: verification GDN gates fused, conv history saved in update\n");
     // (ARC_KV_V4R: V stored rotated in 4 bits by attn_prep, rotated back by the gate; every V reader built with it too:
     //  att below, attn_ps_kernel, attn_decode_rows, qsa_attention, attnfx_defs, the H8 gate in layer_attn)
     if (kv_v4r()) {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))
-        zlog::eprintf("prometheus: ARC_KV_V4R: the KV cache's V rotated per head and stored in 4 bits (%zu bytes a position "
+        zlog::eprintf("inferzero: ARC_KV_V4R: the KV cache's V rotated per head and stored in 4 bits (%zu bytes a position "
                       "and kv head instead of %zu)\n", kv_pos_bytes(), 2 * (size_t)hp.head_dim + 8);
     }
     k_attn_prep_ = kernel("ops", sb_opt(256) + v4r_opt(), "attn_prep");
@@ -338,7 +338,7 @@
     const bool usm = zrt::host_usm(src, bytes);
     if (!usm) {
       static std::atomic<bool> said{false};
-      if (!said.exchange(true)) LOG_WRN("prometheus: a copy kernel's source is not host USM: the appended copy instead\n");
+      if (!said.exchange(true)) LOG_WRN("inferzero: a copy kernel's source is not host USM: the appended copy instead\n");
     }
     if (!usm || ((uintptr_t)src | dst_off | bytes) % 4 || dst_off + bytes > dst->size || !dst->absent.empty()) {  // (none today)
       ZE_CHECK(zeCommandListAppendMemoryCopy(zrt::imm(), dst->ptr + dst_off, src, bytes, nullptr, 0, nullptr));
@@ -438,7 +438,7 @@
     const bool big_igpu = zrt::integrated() && cl_.xmx && !cl_.sg8 && xmx_ && (double)device_mem() >= 64.0 * GiB;
     if (zrt::integrated() && !big_igpu) {
       if (getenv("ARC_W8_PARTIAL_GB"))  // (asked for: say why not; the default is quiet)
-        zlog::eprintf("prometheus: ARC_W8_PARTIAL_GB=auto is for discrete cards: on this iGPU the weights stay just in time "
+        zlog::eprintf("inferzero: ARC_W8_PARTIAL_GB=auto is for discrete cards: on this iGPU the weights stay just in time "
                       "(a number of GB, e.g. ARC_W8_PARTIAL_GB=4, still keeps that much resident)\n");
       return;
     }
@@ -452,7 +452,7 @@
     // (plan_dev_, the GPU the constructor read dev_bytes0_ from: the same device whatever thread runs this; review)
     const double mine = (double)plan_dev_->device_bytes.load() - dev_bytes0_, used = std::max((double)gpu_bytes, mine);
     if (mine > (double)gpu_bytes + 64.0 * 1048576)  // (said once a load: what the engine's own count misses)
-      zlog::eprintf("prometheus: resident W8: %.2f GiB allocated on the GPU, %.2f GiB in the engine's count: the room "
+      zlog::eprintf("inferzero: resident W8: %.2f GiB allocated on the GPU, %.2f GiB in the engine's count: the room "
                     "is taken from the first\n", mine / GiB, (double)gpu_bytes / GiB);
     double room = (double)device_mem() - driver_slack() - used - 0.5 * GiB -
                   (double)snapshot_bytes() * 1.5 * std::max(opt.slots, 1) - (double)opt.stream_reserve;
@@ -474,7 +474,7 @@
         ++w8_part_n_;
       }
     if (w8_part_n_ == 0)
-      zlog::eprintf("prometheus: ARC_W8_PARTIAL_GB=auto: no room for resident W8 (%.2f GiB left after the context)\n", room0 / GiB);
+      zlog::eprintf("inferzero: ARC_W8_PARTIAL_GB=auto: no room for resident W8 (%.2f GiB left after the context)\n", room0 / GiB);
   }
   GpuWeight make_weight(uint32_t type, const uint8_t* data, size_t nbytes, int N, int K, int role = kRoles - 1,
                         const cl_mem* view = nullptr) {
@@ -903,7 +903,7 @@
     static bool said = false;
     if (!said) {
       said = true;
-      zlog::eprintf("prometheus: ARC_HC_Q8EXACT=0 not taken on this GPU (Arc 140T / 130T): its f32 mixer rows lost the "
+      zlog::eprintf("inferzero: ARC_HC_Q8EXACT=0 not taken on this GPU (Arc 140T / 130T): its f32 mixer rows lost the "
                     "GPU in hc_gemm_f32 (#127); the exact Q8 rows, the same sums\n");
     }
     return true;
@@ -1102,7 +1102,7 @@
       const std::string why = "--mtp-model " + opt.mtp_model + ": not an MTP head of this model (" + a + ", " +
                               std::to_string(nb) + " blocks + 1)";
       if (!opt.mtp_model_soft) throw std::runtime_error(why);
-      zlog::eprintf("prometheus: %s; %s\n", why.c_str(),
+      zlog::eprintf("inferzero: %s; %s\n", why.c_str(),
                     own ? "the model's own MTP block is used" : "an mtp-*.gguf next to the model is taken instead, if any");
       if (own) return;
     }
@@ -1119,7 +1119,7 @@
     const int n = f_.adopt(*mtp_file_, mp, own);
     mtp_ext_ = true;
     mtp_own_ = own;
-    zlog::eprintf("prometheus: MTP head %s (%d tensors%s)\n", mtp_file_->path.c_str(), n,
+    zlog::eprintf("inferzero: MTP head %s (%d tensors%s)\n", mtp_file_->path.c_str(), n,
                   own ? ", in place of the model's own block" : "");
   }
 

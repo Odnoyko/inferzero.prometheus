@@ -24,33 +24,33 @@ function Test-GpuDriver {
   $out = (& $ci 2>&1 | Out-String)
   if ($LASTEXITCODE -eq 0 -and $out -match "device:") { return $true }
   $r = [System.Windows.Forms.MessageBox]::Show(
-    "No Intel Arc GPU was found through its driver.`n`nprometheus needs a laptop with an Intel Core Ultra (Arc graphics) and Intel's graphics driver. Open Intel's driver page now? (Install it, restart, then open prometheus again.)",
-    "prometheus", "YesNo", "Warning")
+    "No Intel Arc GPU was found through its driver.`n`ninferzero needs a laptop with an Intel Core Ultra (Arc graphics) and Intel's graphics driver. Open Intel's driver page now? (Install it, restart, then open inferzero again.)",
+    "inferzero", "YesNo", "Warning")
   if ($r -eq "Yes") { Start-Process "https://www.intel.com/content/www/us/en/download/785597/intel-arc-iris-xe-graphics-windows.html" }
   return $false
 }
 
 # ---- a desktop shortcut to this window
 function New-DesktopShortcut {
-  $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "prometheus.lnk"
+  $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "inferzero.lnk"
   $ws = New-Object -ComObject WScript.Shell
   $s = $ws.CreateShortcut($lnk)
   $s.TargetPath = Join-Path $root "zero-launcher.cmd"
   $s.WorkingDirectory = $root
   $s.WindowStyle = 7  # (minimized: the .cmd only starts the window)
-  $s.Description = "prometheus: local AI on the Intel Arc GPU"
+  $s.Description = "inferzero: local AI on the Intel Arc GPU"
   $s.Save()
-  # (the shortcut from before the rename to prometheus opened arc-launcher.cmd, removed since)
+  # (the shortcut from before the rename to inferzero opened arc-launcher.cmd, removed since)
   Remove-Item (Join-Path ([Environment]::GetFolderPath("Desktop")) "arcinferzero.lnk") -ErrorAction SilentlyContinue
 }
 
 # ---- after an update into a new folder (the launcher review of 2026-11-19, finding 4): the desktop shortcut and the
 # PATH entry still open the old folder. Asked once per folder: Yes points both here, No is remembered
-# (%USERPROFILE%\.prometheus\moved-asked.txt, one folder a line) and never asked again for this folder
+# (%USERPROFILE%\.inferzero\moved-asked.txt, one folder a line) and never asked again for this folder
 function Get-OldInstall([string]$Here, [string]$Desktop, [string]$UserPath) {
-  # the shortcut: prometheus.lnk on the desktop whose target is another folder's zero-launcher.cmd
+  # the shortcut: inferzero.lnk on the desktop whose target is another folder's zero-launcher.cmd
   $here = $Here.TrimEnd('\')
-  $lnk = Join-Path $Desktop "prometheus.lnk"
+  $lnk = Join-Path $Desktop "inferzero.lnk"
   $oldLnk = ""
   if (Test-Path -LiteralPath $lnk) {
     try {
@@ -58,7 +58,7 @@ function Get-OldInstall([string]$Here, [string]$Desktop, [string]$UserPath) {
       if ($t -and (Split-Path -Leaf $t) -ieq "zero-launcher.cmd" -and (Split-Path -Parent $t).TrimEnd('\') -ine $here) { $oldLnk = Split-Path -Parent $t }
     } catch {}
   }
-  # PATH: a user PATH entry that is another prometheus folder (it holds zero-server.cmd and zero-launcher.cmd)
+  # PATH: a user PATH entry that is another inferzero folder (it holds zero-server.cmd and zero-launcher.cmd)
   $oldPath = @("$UserPath" -split ';' | Where-Object {
       $_ -and $_.TrimEnd('\') -ine $here -and (Test-Path -LiteralPath (Join-Path $_ "zero-server.cmd")) -and
       (Test-Path -LiteralPath (Join-Path $_ "zero-launcher.cmd")) })
@@ -75,8 +75,8 @@ function Test-OldInstall {
   $what = @()
   if ($oldLnk) { $what += "the desktop shortcut opens $oldLnk" }
   if ($oldPath.Count) { $what += "'zero-server' in a terminal runs $($oldPath -join ', ')" }
-  $q = "This prometheus is in $here, but $($what -join ', and ').`n`nPoint $(if ($oldLnk -and $oldPath.Count) { 'them' } else { 'it' }) to this folder?"
-  if ([System.Windows.Forms.MessageBox]::Show($q, "prometheus", "YesNo", "Question") -eq "Yes") {
+  $q = "This inferzero is in $here, but $($what -join ', and ').`n`nPoint $(if ($oldLnk -and $oldPath.Count) { 'them' } else { 'it' }) to this folder?"
+  if ([System.Windows.Forms.MessageBox]::Show($q, "inferzero", "YesNo", "Question") -eq "Yes") {
     try { if ($oldLnk) { New-DesktopShortcut } } catch { Show-Bar "The desktop shortcut could not be changed: $($_.Exception.Message)" "warn" }
     if ($oldPath.Count) {
       $keep = @("$userPath" -split ';' | Where-Object { $_ -and ($oldPath -notcontains $_) })
@@ -126,7 +126,7 @@ function Show-GetModels([bool]$first) {
   $rec = if ($memGb -ge 30) { "35b" } else { "4b" }
 
   $d = New-Object System.Windows.Forms.Form
-  $d.Text = $(if ($first) { "Welcome to prometheus: get a model" } else { "Get models" })
+  $d.Text = $(if ($first) { "Welcome to inferzero: get a model" } else { "Get models" })
   $d.AutoScaleMode = "None"
   $d.Size = New-Object System.Drawing.Size((S 760), (S 560))
   $d.StartPosition = "CenterParent"
@@ -139,7 +139,7 @@ function Show-GetModels([bool]$first) {
   $p.Padding = New-Object System.Windows.Forms.Padding(14, 10, 14, 10)
   $intro = New-Object System.Windows.Forms.Label
   $intro.AutoSize = $true; $intro.MaximumSize = New-Object System.Drawing.Size((S 700), 0)
-  $intro.Text = $(if ($first) { "prometheus runs AI models on this laptop's own GPU: nothing goes to the internet. First it needs a model. " } else { "" }) +
+  $intro.Text = $(if ($first) { "inferzero runs AI models on this laptop's own GPU: nothing goes to the internet. First it needs a model. " } else { "" }) +
     $(if ($vramGb -gt 0) { "This PC has $ramGb GB of RAM and a GPU with $vramGb GB of its own" } else { "This laptop has $ramGb GB of RAM" }) +
     "; the model that suits it is ticked. Free disk space: " +
     $(if ($drive) { "{0:N0} GB" -f ($drive.Free / 1GB) } else { "?" }) + ". You can add more models later (Get models)."
@@ -165,14 +165,14 @@ function Show-GetModels([bool]$first) {
   $sp.Checked = -not $first -and $false
   $p.Controls.Add($sp)
   $sc = New-Object System.Windows.Forms.CheckBox
-  $sc.AutoSize = $true; $sc.Text = "Put a prometheus shortcut on the desktop"; $sc.Margin = New-Object System.Windows.Forms.Padding(3, 8, 3, 0)
+  $sc.AutoSize = $true; $sc.Text = "Put an inferzero shortcut on the desktop"; $sc.Margin = New-Object System.Windows.Forms.Padding(3, 8, 3, 0)
   # (a shortcut from before the rename, arcinferzero.lnk, counts only while what it opens is still there: a git
   #  folder no longer has arc-launcher.cmd, an older package's folder does)
   $desk = [Environment]::GetFolderPath("Desktop")
   $oldLnk = Join-Path $desk "arcinferzero.lnk"
   $oldOk = $false
   if (Test-Path $oldLnk) { try { $oldOk = Test-Path -LiteralPath (New-Object -ComObject WScript.Shell).CreateShortcut($oldLnk).TargetPath } catch {} }
-  $sc.Checked = $first -and -not ((Test-Path (Join-Path $desk "prometheus.lnk")) -or $oldOk)
+  $sc.Checked = $first -and -not ((Test-Path (Join-Path $desk "inferzero.lnk")) -or $oldOk)
   $sc.Visible = $sc.Checked
   $p.Controls.Add($sc)
   $bar = New-Object System.Windows.Forms.ProgressBar
@@ -231,7 +231,7 @@ function Show-GetModels([bool]$first) {
       # (disk: the download and what the first start writes, Flash Next's 56 GB expert file)
       $disk = ($ms | Where-Object { -not (Test-ArcModel $_ $hub) } | ForEach-Object { if ($_.disk) { $_.disk } else { $_.gb } } | Measure-Object -Sum).Sum
       if ($drive -and $drive.Free / 1GB -lt $disk + 5) {
-        [void][System.Windows.Forms.MessageBox]::Show(("Not enough free disk space: {0:N0} GB needed, {1:N0} GB free on {2}:." -f ($disk + 5), ($drive.Free / 1GB), $drive.Name), "prometheus")
+        [void][System.Windows.Forms.MessageBox]::Show(("Not enough free disk space: {0:N0} GB needed, {1:N0} GB free on {2}:." -f ($disk + 5), ($drive.Free / 1GB), $drive.Name), "inferzero")
         return
       }
       if ($sc.Checked) { try { New-DesktopShortcut } catch {} }
@@ -254,7 +254,7 @@ function Show-GetModels([bool]$first) {
   $d.Add_FormClosing({
       param($s, $e)
       if ($state.proc -and -not $state.proc.HasExited) {
-        $r = [System.Windows.Forms.MessageBox]::Show("Stop the download? (Started again later, it goes on where it stopped.)", "prometheus", "YesNo")
+        $r = [System.Windows.Forms.MessageBox]::Show("Stop the download? (Started again later, it goes on where it stopped.)", "inferzero", "YesNo")
         if ($r -ne "Yes") { $e.Cancel = $true; return }
         try { Stop-Process -Id $state.proc.Id -Force } catch {}
         Get-CimInstance Win32_Process -Filter "ParentProcessId = $($state.proc.Id)" -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }

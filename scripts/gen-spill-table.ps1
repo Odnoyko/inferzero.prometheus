@@ -1,5 +1,5 @@
 # scripts/gen-spill-table.ps1: the register-spill table of docs/spills.md, from every GitHub issue and comment that
-# quotes prometheus's "kernel X spills N bytes per thread to memory (build options: ...)" warning, plus the laptop's own.
+# quotes inferzero's "kernel X spills N bytes per thread to memory (build options: ...)" warning, plus the laptop's own.
 # The warning is the driver's own count (zeKernelGetProperties' spillMemSize, zero/clrt.h), from the compiler in the
 # user's driver, so it is what that GPU really runs; ocloc's offline count is not (docs/spills.md says why).
 # Needs gh (signed in). Run from the repository's root, in Windows PowerShell 5.1 or PowerShell 7:

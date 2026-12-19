@@ -243,7 +243,7 @@ class HttpServer {
   std::function<std::string(const HttpRequest&)> head_gate;
   // (after each request the handler answered: the log's access line, the metrics; ms from the handler's start)
   std::function<void(const HttpRequest&, const HttpResponse&, double ms)> on_done;
-  // API only (serverz --no-webui, PROMETHEUS_NO_WEBUI=1; the user, 2026-11-27): the OpenAI-compatible model API under
+  // API only (serverz --no-webui, INFERZERO_NO_WEBUI=1; the user, 2026-11-27): the OpenAI-compatible model API under
   // /v1, /health and /props; every other path answers 404 (the web UI, its files, projects, memory, MCP, the tools,
   // sessions, slots, remote access), and the rest run as a foreign page's requests (no saved files, chats or projects)
   bool api_only = false;
@@ -424,7 +424,7 @@ class HttpServer {
     if (!on_done) return;
     try {
       on_done(rq, rs, ms);
-    } catch (const std::exception& ex_) { LOG_WRN("prometheus: the access line failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: the access line failed\n"); }
+    } catch (const std::exception& ex_) { LOG_WRN("inferzero: the access line failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: the access line failed\n"); }
   }
   // (refused before a handler: logged here, a warning: the request is not one the server reads)
   static void reply_close(plat::socket_t c, int status, const char* msg) {
@@ -713,7 +713,7 @@ class HttpServer {
         if (!s.on_done) return;
         try {
           s.on_done(rq, rs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-        } catch (const std::exception& ex_) { LOG_WRN("prometheus: the access line failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: the access line failed\n"); }
+        } catch (const std::exception& ex_) { LOG_WRN("inferzero: the access line failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: the access line failed\n"); }
       }
     } done{*this, rq, rs, t0};
     try {

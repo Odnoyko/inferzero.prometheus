@@ -81,7 +81,7 @@
 # longest of 262144 / 131072 / 65536 that runs. Prompts over 4K run once (ARC_BENCH_RUNS=1). --xw-args "...": more
 # xw_peak --all options for X (bin/xw_peak --help: --family slm, --tm 32, --limit 40 for a quick look, --top 20).
 # An interrupted sweep goes on where it stopped when run again with the same model, device and build: each finished
-# run is saved in ~/.prometheus/gpu-sweep (removed when the sweep ends). --fresh: start again.
+# run is saved in ~/.inferzero/gpu-sweep (removed when the sweep ends). --fresh: start again.
 # Needs bash 4.4+, coreutils (sha256sum, sha1sum), awk, grep; runs bin/runz. Expect ~1.5-2.5 hours for the 27B (--quick:
 # ~45 min), X 1-2 hours more with the long contexts.
 # --wait-s S: a GPU wait (ARC_GPU_WAIT_S) longer than S seconds, plus the run's prompt at 20 tok/s, ends that runz run
@@ -173,7 +173,7 @@ done
 
 # --- the saved runs (going on after an interruption): each finished run's output under a key of the model, its
 # settings, its arguments and how many times that run came before, in a folder per model, device and build
-STATE="$HOME/.prometheus/gpu-sweep/$(printf '%s%s-d%s-%s' "$(basename -- "$M0")" "$(if [ "$GRF" = 1 ]; then echo -grf; elif [ "$ATTN_KIT" = 1 ]; then echo -kit; fi)" "$DEVICE" "$(stat -c %Y "$RUNZ")" | tr -c 'A-Za-z0-9._\n-' '_')"
+STATE="$HOME/.inferzero/gpu-sweep/$(printf '%s%s-d%s-%s' "$(basename -- "$M0")" "$(if [ "$GRF" = 1 ]; then echo -grf; elif [ "$ATTN_KIT" = 1 ]; then echo -kit; fi)" "$DEVICE" "$(stat -c %Y "$RUNZ")" | tr -c 'A-Za-z0-9._\n-' '_')"
 [ "$FRESH" = 1 ] && rm -rf "$STATE"
 mkdir -p "$STATE" || die "cannot make $STATE"
 N_SAVED=$(find "$STATE" -maxdepth 1 -type f | wc -l)
@@ -661,7 +661,7 @@ kit_cands() {  # kind qsa
 # attention and total ms), KR_NOFIT, KR_NOTE, KR_FAIL
 kit_run() {  # model sset context
   run "$1" "$2" --bench-pp "$3" --n 16 --prof --must-fit
-  KR_NOFIT=0; grep -aq 'prometheus: does not fit' "$OUT" && KR_NOFIT=1
+  KR_NOFIT=0; grep -aq 'inferzero: does not fit' "$OUT" && KR_NOFIT=1
   local pp at
   pp="$(grep -aoE "^pp$3 run 0: [0-9.]+ ms[[:space:]]+->[[:space:]]+[0-9.]+ tokens/s" "$OUT" | tail -n 1 | LC_ALL=C awk '{ printf "%.1f", $(NF-1) + 0 }')"
   at="$(prof_rows | LC_ALL=C awk -F '\t' '{ t += $2 } $1 == "attention" || $1 == "attn_combine" { s += $2 } END { printf "%.1f %.1f", s + 0, t + 0 }')"
@@ -679,7 +679,7 @@ kit_hash() {  # model sset
   # (a MoE key asked for that no layer took: zero/gemm/strategies/expert.h moe_plan_skip's line)
   local sk; sk="$(grep -aoE 'MoE plan: .*\(not on .*' "$OUT" | sed -E 's/^MoE plan: //' | paste -sd ';' - | sed 's/;/; /g')"
   [ -n "$sk" ] && KH_NOTE="${KH_NOTE:+$KH_NOTE; }$sk"
-  if grep -aq 'prometheus: does not fit' "$OUT"; then KH=nofit
+  if grep -aq 'inferzero: does not fit' "$OUT"; then KH=nofit
   else KH="$(sha256sum "$TMP/kl.bin" 2> /dev/null | cut -c1-16)"; [ -n "$KH" ] || KH=failed; fi
   [ "$KH" != failed ] && printf '%s|%s' "$KH" "$KH_NOTE" > "$hf"
   return 0
@@ -786,7 +786,7 @@ kit_gdn() {  # index [switch]
   kit_hash "$m" "$se"; note="$KH_NOTE"
   if [ "$KH" = "${E_H0[$i]}" ]; then lg=same; elif [ "$KH" = failed ] || [ "$KH" = nofit ]; then lg="$KH"; else lg="differs (it should be bit-identical: a bug to report)"; fi
   run "$m" "$sd" --bench-pp 4096 --n 128 --must-fit
-  grep -aq 'prometheus: does not fit' "$OUT" && { echo "skipped: a 4,096-token context does not fit this GPU (runz --must-fit)"; return 0; }
+  grep -aq 'inferzero: does not fit' "$OUT" && { echo "skipped: a 4,096-token context does not fit this GPU (runz --must-fit)"; return 0; }
   a1="$(tg_of)"; run "$m" "$se" --bench-pp 4096 --n 128 --must-fit; b1="$(tg_of)"
   run "$m" "$se" --bench-pp 4096 --n 128 --must-fit; b2="$(tg_of)"; run "$m" "$sd" --bench-pp 4096 --n 128 --must-fit; a2="$(tg_of)"
   printf '%-34s %8s %8s %8s %8s %9s %7s %4s  %s\n' "tg128 after 4K (tok/s)" A B B A "B vs A" drift wins "logits at 4K"
@@ -814,7 +814,7 @@ dec_set() { DS="${1:+$1 }${2:+ARC_ATTN_PLAN=$2 }ARC_GEMM_PLAN=1"; }  # base plan
 # tg128 after a prompt, --prof-gen -> DR "tg attn total", DR_NOFIT, DR_PLAN, DR_NOTE, DR_FAIL
 dec_run() {  # model sset context
   run "$1" "$2" --bench-pp "$3" --n 128 --prof-gen --must-fit
-  DR_NOFIT=0; grep -aq 'prometheus: does not fit' "$OUT" && DR_NOFIT=1
+  DR_NOFIT=0; grep -aq 'inferzero: does not fit' "$OUT" && DR_NOFIT=1
   local tg at
   tg="$(tg_of)"
   at="$(prof_rows | LC_ALL=C awk -F '\t' '{ t += $2 } $1 == "attention" || $1 == "attn_combine" || $1 == "attn_gate_quant" { s += $2 } END { printf "%.1f %.1f", s + 0, t + 0 }')"
@@ -901,7 +901,7 @@ mdec_set() { MS="${1:+$1 }${2:+ARC_MOE_PLAN=$2 }ARC_GEMM_PLAN=1 ARC_LAUNCH_STATS
 # tg128 after a prompt, --prof-gen -> MR "tg moe launches", MR_NOFIT, MR_PLAN, MR_NOTE, MR_FAIL
 mdec_run() {  # model sset context
   run "$1" "$2" --bench-pp "$3" --n 128 --prof-gen --must-fit
-  MR_NOFIT=0; grep -aq 'prometheus: does not fit' "$OUT" && MR_NOFIT=1
+  MR_NOFIT=0; grep -aq 'inferzero: does not fit' "$OUT" && MR_NOFIT=1
   local tg ms ln
   tg="$(tg_of)"
   ms="$(prof_rows | LC_ALL=C awk -F '\t' '$1 ~ /^(moe_route|moe_gateup|moe_quant|swiglu_quant|gemm_down_sh|moe_down|moe_combine)$/ { s += $2 } END { printf "%.1f", s + 0 }')"
@@ -1269,7 +1269,7 @@ grf_run() {  # model sset phase tag
   esac
   run "$1" "$s" "${a[@]}"
   grf_log "$1 | $3 | ${2:-defaults} | ${a[*]}"
-  GR_NOFIT=0; grep -aq 'prometheus: does not fit' "$OUT" && GR_NOFIT=1
+  GR_NOFIT=0; grep -aq 'inferzero: does not fit' "$OUT" && GR_NOFIT=1
   if [ "$3" = gen ]; then GR_RATE="$(tg_of)"; else GR_RATE="$(best_pp)"; fi
   GR_RATE="${GR_RATE:-0}"; GR_FAIL="$(err_of)"
   prof_rows > "$TMP/grf_$4.tsv"
@@ -1384,18 +1384,18 @@ grf_sweep() {  # kind
   return 0
 }
 
-echo "prometheus gpu_sweep: $(for f in "$MODEL" "$MOE_MODEL" "${GRF_MODELS[@]}"; do [ -n "$f" ] && basename -- "$f"; done | paste -sd, - | sed 's/,/, /g'); device ${DEVICE:-default}; phases $(if [ "$GRF" = 1 ]; then echo "GRF (the register-file sweep)"; elif [ "$ATTN_KIT" = 1 ]; then echo "A (the attention kit)"; else echo "$PHASES"; fi)$([ "$QUICK" = 1 ] && echo ", quick"); $(date -u '+%Y-%m-%d %H:%M UTC')"
+echo "inferzero gpu_sweep: $(for f in "$MODEL" "$MOE_MODEL" "${GRF_MODELS[@]}"; do [ -n "$f" ] && basename -- "$f"; done | paste -sd, - | sed 's/,/, /g'); device ${DEVICE:-default}; phases $(if [ "$GRF" = 1 ]; then echo "GRF (the register-file sweep)"; elif [ "$ATTN_KIT" = 1 ]; then echo "A (the attention kit)"; else echo "$PHASES"; fi)$([ "$QUICK" = 1 ] && echo ", quick"); $(date -u '+%Y-%m-%d %H:%M UTC')"
 git -C "$ROOT" log -1 --format='commit %h %ad' --date=short 2> /dev/null
-# (2026-11-21: another prometheus run on the GPU at the same time made a whole phase's numbers wrong: wait for it, up
+# (2026-11-21: another inferzero run on the GPU at the same time made a whole phase's numbers wrong: wait for it, up
 #  to 30 minutes, then go on with a warning)
 for w in $(seq 1 180); do
   pgrep -x 'runz|serverz|xw_peak' > /dev/null 2>&1 || break
-  [ "$w" = 1 ] && echo "Another prometheus program is running ($(pgrep -lx 'runz|serverz|xw_peak' | tr '\n' ' ')): waiting for it to finish" >&2
+  [ "$w" = 1 ] && echo "Another inferzero program is running ($(pgrep -lx 'runz|serverz|xw_peak' | tr '\n' ' ')): waiting for it to finish" >&2
   sleep 10
 done
 pgrep -x 'runz|serverz|xw_peak' > /dev/null 2>&1 && echo "Still running after 30 minutes: going on, but the numbers may be low" >&2
 run "$M0" "" --bench-pp 1024 --n 1  # (warm-up: kernels compiled, caches filled)
-grep -aE '^prometheus: (GPU|XMX|H8|the H8|prompt attention|kernels compiled)|^loaded:' "$OUT" | head -n 8
+grep -aE '^inferzero: (GPU|XMX|H8|the H8|prompt attention|kernels compiled)|^loaded:' "$OUT" | head -n 8
 if [ "$GRF" = 1 ]; then
   # (the register-file sweep alone; the other phases not run)
   kind_of; grf_sweep "$KIND"

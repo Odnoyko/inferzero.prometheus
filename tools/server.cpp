@@ -1,20 +1,20 @@
-// prometheus-server: OpenAI-compatible HTTP server (chat completions with streaming, reasoning and tool calls),
+// inferzero-server: OpenAI-compatible HTTP server (chat completions with streaming, reasoning and tool calls),
 // prefix reuse across requests, and a built-in web UI.
-// usage: prometheus-server -m model.gguf [--host 127.0.0.1] [--port 8090] [--ctx 40960] [--alias name] [--webui dir]
+// usage: inferzero-server -m model.gguf [--host 127.0.0.1] [--port 8090] [--ctx 40960] [--alias name] [--webui dir]
 //                       [--chunk N] [--budget GB] [--mtp] [--think-budget N] [--attn-f32] [--kernels dir]
 //                       [--session-cache-gb N] [--session-dir dir]   (saved conversations; default 0 = off)
-// Built as bin\serverz.exe (zero/serverz.cpp includes this file): the prometheus engine, zero/engine.h (Level Zero,
-// MoE experts streamed from the SSD), with its data folder %USERPROFILE%\.prometheus\zero (context cache, saved
+// Built as bin\serverz.exe (zero/serverz.cpp includes this file): the inferzero engine, zero/engine.h (Level Zero,
+// MoE experts streamed from the SSD), with its data folder %USERPROFILE%\.inferzero\zero (context cache, saved
 // prompts and conversations).
 #include "../zero/engine.h"
 #include "../zero/gguf_pack.h"
 #include <climits>  // (INT_MAX here and in server_chat.h; GCC 16, issue #27)
 #define ARC_DATA "/zero/"  // (under app_dir(), src/app_dir.h)
 #ifdef _WIN32  // (the same folders, as --help prints them: %USERPROFILE% on Windows, $HOME on Linux, src/platform.h)
-#define ARC_HOME_HELP "%%USERPROFILE%%\\.prometheus"
+#define ARC_HOME_HELP "%%USERPROFILE%%\\.inferzero"
 #define ARC_SEP_HELP "\\"
 #else
-#define ARC_HOME_HELP "~/.prometheus"
+#define ARC_HOME_HELP "~/.inferzero"
 #define ARC_SEP_HELP "/"
 #endif
 #define ARC_DATA_HELP ARC_HOME_HELP ARC_SEP_HELP "zero" ARC_SEP_HELP
@@ -77,9 +77,9 @@ static double ms_since(clk::time_point t) { return std::chrono::duration<double,
 
 // What a model takes as input, in the fields clients look for: llama-server ("modalities", and "capabilities" with
 // "multimodal" as in its Ollama-style list), Ollama ("vision"), OpenRouter ("architecture.input_modalities"),
-// LM Studio ("type": "vlm"). Only models whose image encoder prometheus runs are marked (Gemma 4 12B, gemma4uv).
+// LM Studio ("type": "vlm"). Only models whose image encoder inferzero runs are marked (Gemma 4 12B, gemma4uv).
 // llama-server's own model list next to "data": a "models" array (Ollama style) whose "capabilities" hold
-// "multimodal" for a model with an image encoder. Clients that treat prometheus as a llama.cpp server read it there.
+// "multimodal" for a model with an image encoder. Clients that treat inferzero as a llama.cpp server read it there.
 // bytes: model id -> its file size ("size"; 0 when not known).
 // The served context window in the fields clients read: llama-server's "meta" (n_ctx: the window served, n_ctx_train:
 // the trained one; Unsloth Studio takes meta.n_ctx) and vLLM's "max_model_len". served 0: not loaded, not known yet.
@@ -450,7 +450,7 @@ class Server {
       Json m = Json::object();
       m.set("id", model_id_);
       m.set("object", "model");
-      m.set("owned_by", "prometheus");
+      m.set("owned_by", "inferzero");
       m.set("context_length", eng_.ctx);
       set_window(m, eng_.ctx, eng_.gguf().get_int(eng_.gguf().get_str("general.architecture") + ".context_length", 0),
                  eng_.hp.n_vocab, eng_.hp.n_embd);
@@ -476,7 +476,7 @@ class Server {
       Json r = Json::object();
       r.set("model", model_id_);
       r.set("n_ctx", eng_.ctx);
-      r.set("engine", "prometheus");
+      r.set("engine", "inferzero");
 #ifdef _WIN32
       r.set("platform", "windows");  // (the web UI's terminal: PowerShell)
 #else
@@ -621,7 +621,7 @@ class Server {
   std::vector<int16_t> plain_tok_;  // (the JSON constraint: each token's code points if plain, 0 if not, -1 not counted)
   std::mutex mu_;
   std::vector<int> cached_;  // tokens whose state the engine currently holds (positions 0..pos)
-  // ---- conversation slots (--slots N, prometheus): the engine holds N conversations (Engine::bind). A request
+  // ---- conversation slots (--slots N, inferzero): the engine holds N conversations (Engine::bind). A request
   // takes a slot for its whole run and the engine lock for each step (a piece of its prompt, a generated token or
   // verification pass). Between two steps it hands the engine to a waiting request whose engine time is behind its
   // own (take_turns), so a request's tokens do not wait behind each 8K-token piece of another's long prompt: the
@@ -763,7 +763,7 @@ class Server {
     }
     return k;
   }
-  // ---- batched generation steps (--slots, Qwen models on prometheus: QUEUE 20.4). A request at a generation step
+  // ---- batched generation steps (--slots, Qwen models on inferzero: QUEUE 20.4). A request at a generation step
   // (its next token, with drafts or without) while other requests are generating waits for one of them to reach its
   // own step: that one runs both in one engine pass (Engine::forward_batch / verify_batch: every slot drafts in its
   // own state, one pass verifies all rows) and hands back the rows; each request then samples and settles its drafts
@@ -796,7 +796,7 @@ class Server {
     } catch (const std::exception& e) {
       // every request of the step fails (the waiting ones would otherwise wait for good), and their slots start
       // over: the engine left their positions as they were, but part of their device state may be written
-      try { eng_.bind(cur_slot_); } catch (const std::exception& ex_) { LOG_WRN("prometheus: binding the slot again after a failed step failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: binding the slot again after a failed step failed\n"); }
+      try { eng_.bind(cur_slot_); } catch (const std::exception& ex_) { LOG_WRN("inferzero: binding the slot again after a failed step failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: binding the slot again after a failed step failed\n"); }
       for (GenStep* g : st) {
         g->failed = e.what();
         g->done = true;
@@ -1165,8 +1165,8 @@ static int server_main(int argc, char** argv) {
   bool help_all = false;  // (--help all: every option; --help alone: the short page)
   bool swap = true, help = false, web_tools = true, terminal = true, precise = false, fast = false;
   bool trust_proxy = false;  // (--trust-local-proxy, #109: tools/server_remote.h trusted_proxy)
-  // (--no-webui / PROMETHEUS_NO_WEBUI=1: API only, src/http.h api_only; for use behind a reverse proxy)
-  bool no_webui = getenv("PROMETHEUS_NO_WEBUI") && atoi(getenv("PROMETHEUS_NO_WEBUI")) != 0;
+  // (--no-webui / INFERZERO_NO_WEBUI=1: API only, src/http.h api_only; for use behind a reverse proxy)
+  bool no_webui = getenv("INFERZERO_NO_WEBUI") && atoi(getenv("INFERZERO_NO_WEBUI")) != 0;
   std::string whisper_opt = "off", whisper_dev = "gpu", asr_opt = "default";  // (default: auto when Whisper is on)
   bool whisper_given = false;  // (--whisper on the command line; without it the cache's model is offered, not loaded)
   double whisper_max_min = 180;
@@ -1271,23 +1271,23 @@ static int server_main(int argc, char** argv) {
     else if (a == "--expert-ram-gb") so.eo.expert_ram_gb = to_double(a, next());
     else if (a == "--driver-reserve-gb") {  // (Engine::driver_slack reads it, once, before any engine exists)
       const double g = to_double(a, next());
-      if (!(g >= 0.0 && g <= 8.0)) { LOG_ERR("prometheus-server: --driver-reserve-gb: 0 to 8 GiB\n"); return 1; }
+      if (!(g >= 0.0 && g <= 8.0)) { LOG_ERR("inferzero-server: --driver-reserve-gb: 0 to 8 GiB\n"); return 1; }
       plat::set_env("ARC_DRIVER_RESERVE_GB", std::to_string(g).c_str());
     }
     else if (a == "--no-stream") so.eo.stream_experts = false;
-    else if (a == "--pack") {  // make a prometheus package of a MoE GGUF, then exit
+    else if (a == "--pack") {  // make an inferzero package of a MoE GGUF, then exit
       const std::string src = next();
       try {
-        zlog::eprintf("prometheus: making a package of %s (reads the whole model once)\n", src.c_str());
+        zlog::eprintf("inferzero: making a package of %s (reads the whole model once)\n", src.c_str());
         const zpack::Result r = zpack::make_package(src);
-        zlog::eprintf("prometheus: package ready in %.0f s\n  %s (%.2f GB)\n  %s (%.2f GB)\n"
-                        "The original GGUF is no longer needed to run this model with prometheus: the model list now\n"
+        zlog::eprintf("inferzero: package ready in %.0f s\n  %s (%.2f GB)\n  %s (%.2f GB)\n"
+                        "The original GGUF is no longer needed to run this model with inferzero: the model list now\n"
                         "picks the package. The engine's own expert file for the GGUF moved into the package, so loading\n"
                         "the GGUF itself (by its path) would write that file again; keep the GGUF only as a backup.\n",
                 r.seconds, r.gguf.c_str(), r.rest_bytes / 1e9, r.experts.c_str(), r.expert_bytes / 1e9);
         return 0;
       } catch (const std::exception& e) {
-        zlog::eprintf("prometheus: --pack failed: %s\n", e.what());
+        zlog::eprintf("inferzero: --pack failed: %s\n", e.what());
         return 1;
       }
     }
@@ -1475,7 +1475,7 @@ static int server_main(int argc, char** argv) {
     if (!word(asr_opt)) check("--asr", asr_opt, false, ".gguf");
   }
   } catch (const std::exception& e) {
-    LOG_ERR("prometheus-server: %s\n", e.what());
+    LOG_ERR("inferzero-server: %s\n", e.what());
     return 2;
   }
   if ((model.empty() || help) && !help_all) {
@@ -1505,10 +1505,10 @@ static int server_main(int argc, char** argv) {
   }
   if (help_all) {
     zlog::raw(  // (the usage text as it is, without the log's prefix; also to --log-file)
-            "usage: prometheus-server -m model.gguf [options]   OpenAI-compatible server (API at /v1, web UI at /)\n"
-            "       prometheus-server -m none [options]         speech to text only (Qwen3-ASR, --whisper auto for\n"
+            "usage: inferzero-server -m model.gguf [options]   OpenAI-compatible server (API at /v1, web UI at /)\n"
+            "       inferzero-server -m none [options]         speech to text only (Qwen3-ASR, --whisper auto for\n"
             "                                                 Whisper too); a chat request naming a model loads it later\n"
-            "       prometheus-server --list-models             the models it can load, as JSON (Hugging Face cache,\n"
+            "       inferzero-server --list-models             the models it can load, as JSON (Hugging Face cache,\n"
             "                                                 " ARC_HOME_HELP ARC_SEP_HELP "models, model-dirs.txt) with each one's auto context\n"
             "                        (--speech-reserve BYTES: that much GPU memory kept for speech to text, a running server's\n"
             "                         /props speech_reserve_bytes, as its model switches keep it; --gpus N: as a split\n"
@@ -1634,11 +1634,11 @@ static int server_main(int argc, char** argv) {
             "  --log-verbosity N, -lv N  the log: 0 errors, 1 + warnings, 2 + info (default), 3 + debug (every\n"
             "                        request's access line, llama.cpp's timing lines); also ARC_LOG_LEVEL\n"
             "  --log-timestamps on|off  the date and time in front of each line (default on);  --log-colors auto|on|off\n"
-            "  --log-dir D           the log file's folder (also ARC_LOG_DIR; default <data folder>/logs, ~/.prometheus/logs):\n"
+            "  --log-dir D           the log file's folder (also ARC_LOG_DIR; default <data folder>/logs, ~/.inferzero/logs):\n"
             "                        D/server.log this run, D/server_<date>_<time>.log earlier ones (the newest 10, older\n"
             "                        zipped)\n"
             "  --log-file F          every line to F as well;  --log-disable  no log at all, no file (docs/logging.md; GET\n"
-            "                        /metrics: Prometheus, vLLM's names with prometheus:)\n"
+            "                        /metrics: Prometheus, vLLM's names with inferzero:)\n"
             "  --session-cache-gb N  disk space for saved conversations, all models together (default 0 = off; zero-server\n"
             "                        and the launcher: 8): switching between conversations loads the other one's state\n"
             "                        instead of processing its prompt again (other models' go first, oldest first)\n"
@@ -1676,7 +1676,7 @@ static int server_main(int argc, char** argv) {
             "  --no-webui            API only: /v1/* (the OpenAI-compatible API), /health and /props; everything else\n"
             "                        answers 404 (the web UI, projects, memory, MCP, the tools, sessions, slots, remote\n"
             "                        access), and requests may not name saved files. For use from other machines behind\n"
-            "                        a reverse proxy (TLS, a key); see USAGE.md. Also PROMETHEUS_NO_WEBUI=1\n"
+            "                        a reverse proxy (TLS, a key); see USAGE.md. Also INFERZERO_NO_WEBUI=1\n"
             "  --trust-local-proxy   accept requests with proxy headers (X-Forwarded-For, Forwarded, ...) when the\n"
             "                        connection comes from this machine (127.0.0.1 / ::1) and remote access is off: for\n"
             "                        a proxy on the same machine, such as llama-swap. They reach the API but not this\n"
@@ -1719,13 +1719,13 @@ static int server_main(int argc, char** argv) {
   if (trust_proxy) {
     remote::access().load();
     if (remote::access().remote_on()) {
-      LOG_ERR("prometheus-server: --trust-local-proxy is refused while remote access is on (Settings > Remote access): "
+      LOG_ERR("inferzero-server: --trust-local-proxy is refused while remote access is on (Settings > Remote access): "
               "a tunnel connects from 127.0.0.1 too, so its requests would pass as the local proxy's without a "
               "password. Turn remote access off, or start without the flag\n");
       return 1;
     }
     remote::access().trust_local_proxy = true;
-    LOG_WRN("prometheus-server: --trust-local-proxy: requests with proxy headers from this machine are accepted (no "
+    LOG_WRN("inferzero-server: --trust-local-proxy: requests with proxy headers from this machine are accepted (no "
             "tunnel may point at this port)\n");
   }
   // the speech service before the model: --ctx auto then leaves its GPU memory free (tools/server_speech.h)
@@ -1734,11 +1734,11 @@ static int server_main(int argc, char** argv) {
   try {
     wh = srvsp::start(whisper_opt, whisper_dev, asr_opt, whisper_max_min, so);
   } catch (const std::exception& e) {
-    LOG_ERR("prometheus-server: --whisper: %s\n", e.what());
+    LOG_ERR("inferzero-server: --whisper: %s\n", e.what());
     return 1;
   }
   if (no_chat && !wh) {
-    LOG_ERR("prometheus-server: -m none with --whisper off --asr off: nothing to run\n");
+    LOG_ERR("inferzero-server: -m none with --whisper off --asr off: nothing to run\n");
     return 1;
   }
   // (the GPU line: its probe starts the GPU runtime, which hides the NPU driver from a later zeInit(0), so only after
@@ -1765,7 +1765,7 @@ static int server_main(int argc, char** argv) {
     try {  // (a model that cannot load: its reason, not a silent abort)
       cur = load_model(model, alias, so);
     } catch (const std::exception& e) {
-      LOG_ERR("prometheus-server: cannot load %s: %s\n", model.c_str(), e.what());
+      LOG_ERR("inferzero-server: cannot load %s: %s\n", model.c_str(), e.what());
       // (one that does not fit next to speech to text, models switchable: the server starts without it, as -m none,
       //  so the web UI can free memory and load it; else the reason and the end, as before)
       const bool fit = std::string(e.what()).find("does not fit in the GPU memory") != std::string::npos;
@@ -1831,7 +1831,7 @@ static int server_main(int argc, char** argv) {
     return it != unknown_names.end() && clk::now() - it->second < std::chrono::seconds(60);
   };
   auto model_name = [](const std::string& want0) {
-    // (the data folder's models were "arcinferzero/<name>" before the rename to prometheus, 2026-11-10)
+    // (the data folder's models were "arcinferzero/<name>" before the rename to inferzero, 2026-11-10)
     return want0.rfind("arcinferzero/", 0) == 0 ? want0.substr(3) : want0;
   };
   auto former_entry = [&](const std::string& want) -> const ModelInfo* {
@@ -1956,7 +1956,7 @@ static int server_main(int argc, char** argv) {
       Json j = Json::object();
       j.set("id", m.alias);
       j.set("object", "model");
-      j.set("owned_by", "prometheus");
+      j.set("owned_by", "inferzero");
       j.set("name", m.name);
       j.set("loaded", loaded);
       if (!target.empty() && front) j.set("loading", true);
@@ -1981,7 +1981,7 @@ static int server_main(int argc, char** argv) {
       Json j = Json::object(), d2 = Json::array();
       j.set("id", cur->alias);
       j.set("object", "model");
-      j.set("owned_by", "prometheus");
+      j.set("owned_by", "inferzero");
       j.set("name", cur->alias);
       j.set("loaded", true);
       j.set("context_length", cur->eng->ctx);
@@ -2005,7 +2005,7 @@ static int server_main(int argc, char** argv) {
     Json r = Json::object(), mod = Json::object();
     r.set("model", "");
     r.set("n_ctx", 0);
-    r.set("engine", "prometheus");
+    r.set("engine", "inferzero");
     mod.set("vision", false);
     mod.set("audio", false);
     r.set("modalities", mod);
@@ -2238,7 +2238,7 @@ static int server_main(int argc, char** argv) {
               rs.error().c_str());
   };
   http.handler = [&](const HttpRequest& rq, HttpResponse& rs) {
-    // (Prometheus: numbers only, vLLM's names with prometheus:, tools/server_metrics.h)
+    // (Prometheus: numbers only, vLLM's names with inferzero:, tools/server_metrics.h)
     if (rq.path == "/metrics" && rq.method == "GET")
       return rs.send(200, "text/plain; version=0.0.4; charset=utf-8", zmet::render());
     // (remote access settings: this computer only; the gate refuses them for remote sessions)
@@ -2256,9 +2256,9 @@ static int server_main(int argc, char** argv) {
     // (the web UI installed as an app: a phone's "Add to home screen", a browser's "Install")
     if (rq.method == "GET" && rq.path == "/manifest.webmanifest")
       return rs.send(200, "application/manifest+json",
-                     R"({"name":"prometheus","short_name":"prometheus","start_url":"/","scope":"/","display":"standalone",)"
+                     R"({"name":"inferzero","short_name":"inferzero","start_url":"/","scope":"/","display":"standalone",)"
                      R"("background_color":"#f4f4f5","theme_color":"#f4f4f5","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]})");
-    // the prometheus mark: concentric rings on a dark rounded square (the same glyph as the web UI's logo)
+    // the inferzero mark: concentric rings on a dark rounded square (the same glyph as the web UI's logo)
     if (rq.method == "GET" && rq.path == "/icon.svg")
       return rs.send(200, "image/svg+xml",
                      R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#1a1a1a"/>)"

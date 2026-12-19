@@ -1,4 +1,4 @@
-// prometheus: the free space of the RAM tier's pieces in complement mode (zero/expert_store.h, issue #133), host
+// inferzero: the free space of the RAM tier's pieces in complement mode (zero/expert_store.h, issue #133), host
 // logic only (tests/test_tier_free.cpp, no GPU).
 // Before 2026-12-08 a free record went on a list for its own size and only a demotion of that size took it again. In a
 // file whose layers have records of two or more sizes (a K-quant mix), the records of one size could sit free while

@@ -7,7 +7,7 @@
 //    of more than 20, a pattern of up to 20 characters repeated 20 times or more);
 //  - audio over max_seconds (Qwen: 1200 s) cut near every max_seconds at the quietest 100 ms within +-5 s, each part
 //    transcribed alone.
-// prometheus's additions: decoding stops when the text ends in a pattern repeated 40 times (looping); optional
+// inferzero's additions: decoding stops when the text ends in a pattern repeated 40 times (looping); optional
 // parts cut at pauses (Options::part_seconds, off by default).
 #pragma once
 #include "audio_qwen3a.h"
@@ -319,7 +319,7 @@ inline Result transcribe_ranges(Engine& eng, AudioQwen3A& enc, const Tokenizer& 
       decltype(gpu)& g;
       Engine& e;
       ~Rebind() {
-        try { g([&] { e.bind(0); }); } catch (const std::exception& ex_) { LOG_WRN("prometheus: binding the engine again after speech to text failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("prometheus: binding the engine again after speech to text failed\n"); }
+        try { g([&] { e.bind(0); }); } catch (const std::exception& ex_) { LOG_WRN("inferzero: binding the engine again after speech to text failed: %s\n", ex_.what()); } catch (...) { LOG_WRN("inferzero: binding the engine again after speech to text failed\n"); }
       }
     } rebind{gpu, eng};
     std::vector<Run> runs(std::min(ranges.size(), g0 + B) - g0);

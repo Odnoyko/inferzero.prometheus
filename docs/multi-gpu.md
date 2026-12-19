@@ -210,8 +210,8 @@ on the copy engine the prompt sums use: each GPU to host memory and back, and, w
 between every pair, each GPU to every other. The log shows each link and the choice:
 
 ```
-prometheus: links: GPU 0 -> host 12.1 GB/s, host -> GPU 0 11.8 GB/s, -> GPU 1 13.0 GB/s
-prometheus: the GPUs' sums go straight from GPU to GPU (13.0 GB/s directly against 11.8 through host memory)
+inferzero: links: GPU 0 -> host 12.1 GB/s, host -> GPU 0 11.8 GB/s, -> GPU 1 13.0 GB/s
+inferzero: the GPUs' sums go straight from GPU to GPU (13.0 GB/s directly against 11.8 through host memory)
 ```
 
 The sums go direct when the slowest direct copy is at least 0.8 times the slowest direction of the host links. Then

@@ -22,7 +22,7 @@
     if (!on || opt.dry) return;
     const bool dense = hp.arch == "qwen35" && !hp.moe && !hp.hc;
     if (!dense || tp_on() || opt.pp_begin > 0 || opt.pp_end >= 0 || opt.mtp || !opt.dflash.empty() || hp.n_embd % 256) {
-      LOG_WRN("prometheus: ARC_OUTCH=1: only for the dense Qwen3.5 / 3.6 / 3.8 models on one GPU without drafting: "
+      LOG_WRN("inferzero: ARC_OUTCH=1: only for the dense Qwen3.5 / 3.6 / 3.8 models on one GPU without drafting: "
               "off\n");
       return;
     }
@@ -47,7 +47,7 @@
         if (const GgufTensor* x = f_.find("blk." + std::to_string(i) + n); x && x->nelements() == (uint64_t)hp.n_embd)
           ++norms, same += low(*x).ch == o.ch;
     const bool take = o.v < 0.5f * o.mid && o.v < 0.85f * o.next && same * 10 >= norms && norms > 0;
-    zlog::eprintf("prometheus: ARC_OUTCH=1: channel %d, |output_norm| %.2f of the median, %.2f of the next smallest, "
+    zlog::eprintf("inferzero: ARC_OUTCH=1: channel %d, |output_norm| %.2f of the median, %.2f of the next smallest, "
                   "the smallest in %d of %d layer norms: %s\n", o.ch, o.v / o.mid, o.v / o.next, same, norms,
                   take ? "kept exact" : "no outlier, off");
     if (take) outch_ = o.ch;

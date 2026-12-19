@@ -9,7 +9,7 @@
 #               space list: an id turns one on ("copy_draft"), id=off turns it off ("xcpu=off"), id=value gives one its
 #               value ("budget=12"). Exactly these, from the defaults, at every start: none saved in the data volume
 set -eu
-cd /opt/prometheus
+cd /opt/inferzero
 ./zero-launcher.sh --check || true
 opts=()
 OPTIONS=${OPTIONS:-}
@@ -34,7 +34,7 @@ wait "$pid" || rc=$?
 if kill -0 "$pid" 2>/dev/null; then rc=0; wait "$pid" || rc=$?; fi  # (a signal ended the first wait)
 trap - INT TERM
 if [ "$rc" = 3 ] || [ "$rc" = 4 ]; then
-  echo "prometheus: the GPU hung or was lost (exit $rc): restart the host before using the GPU again; the container waits" >&2
+  echo "inferzero: the GPU hung or was lost (exit $rc): restart the host before using the GPU again; the container waits" >&2
   trap 'exit 0' INT TERM
   while :; do sleep 3600 & wait $! || true; done
 fi

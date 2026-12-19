@@ -1,5 +1,5 @@
-# A ready-to-use package of prometheus: dist\prometheus-<version>-win64.zip, and its kit for testers and builders,
-# dist\prometheus-<version>-kit-win64.zip (since 2026-12-18; the user: "Yes, separate kit"). Unpacked anywhere,
+# A ready-to-use package of inferzero: dist\inferzero-<version>-win64.zip, and its kit for testers and builders,
+# dist\inferzero-<version>-kit-win64.zip (since 2026-12-18; the user: "Yes, separate kit"). Unpacked anywhere,
 # setup.cmd (or
 # zero-launcher.cmd) runs without Visual Studio or Python: the exes come built (static C++ runtime, the OpenMP
 # runtime vcomp140.dll next to them), bin\PREBUILT.txt tells setup to keep them, and models download with
@@ -51,10 +51,10 @@ $dirty = (git status --porcelain --untracked-files=no) -ne $null
 if ($Release -and $Release -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{2}$') { throw "-Release: yyyy.MM.dd.NN with two digits for NN, e.g. 2026.11.13.01 (got $Release)" }
 $version = $(if ($Release) { $Release } else { Get-Date -Format "yyyy.MM.dd" }) + "-" + $commit + $(if ($dirty) { "-dirty" } else { "" })
 if ($dirty) { Write-Warning "uncommitted changes go into the package (its version says -dirty): commit first for a release" }
-$name = "prometheus-$version-win64"
+$name = "inferzero-$version-win64"
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist $name
-$kitName = "prometheus-$version-kit-win64"
+$kitName = "inferzero-$version-kit-win64"
 $kitStage = Join-Path (Join-Path $dist "kit") $name  # (the main package's folder name: unpacked over it)
 # (dist\kit\ holds this run's kit folder alone: an older one is not kept)
 if (Test-Path (Join-Path $dist "kit")) { Remove-Item (Join-Path $dist "kit") -Recurse -Force }
@@ -93,11 +93,11 @@ foreach ($e in $exes) {
 $omp = Join-Path $root "bin\vcomp140.dll"
 if (-not (Test-Path $omp)) { throw "bin\vcomp140.dll is missing: build.ps1 copies it from Visual Studio's Redist folder" }
 Copy-Item $omp $bin
-@("prometheus $version (built $(Get-Date -Format 'yyyy-MM-dd HH:mm'), commit $commit)",
+@("inferzero $version (built $(Get-Date -Format 'yyyy-MM-dd HH:mm'), commit $commit)",
   "The exes in this folder are built: setup keeps them (setup -Rebuild builds them from the sources instead).") |
   Set-Content (Join-Path $bin "PREBUILT.txt") -Encoding utf8
-@("prometheus $version kit (built $(Get-Date -Format 'yyyy-MM-dd HH:mm'), commit $commit)",
-  "Unpack over the prometheus $version folder: the testers' tools in bin\, the sources, the tests and bench\.") |
+@("inferzero $version kit (built $(Get-Date -Format 'yyyy-MM-dd HH:mm'), commit $commit)",
+  "Unpack over the inferzero $version folder: the testers' tools in bin\, the sources, the tests and bench\.") |
   Set-Content (Join-Path $kitBin "KIT.txt") -Encoding utf8
 # every file in exactly one of the two: the tracked files and the exes, nothing lost, nothing twice
 $rel = { param($dir)
@@ -128,8 +128,8 @@ Compress-Archive -Path $kitStage -DestinationPath $kitZip -CompressionLevel Opti
 # script's own form are touched.
 $keep = if ($env:ARC_DIST_KEEP -match '^\d+$') { [Math]::Max(1, [int]$env:ARC_DIST_KEEP) } else { 3 }
 # (the main packages and the kits counted apart)
-foreach ($pkgRe in '^(arc)?prometheus-\d{4}\.\d{2}\.\d{2}(\.\d{2})?-[0-9a-f]{7}(-dirty)?-win64$',
-                  '^prometheus-\d{4}\.\d{2}\.\d{2}(\.\d{2})?-[0-9a-f]{7}(-dirty)?-kit-win64$') {
+foreach ($pkgRe in '^(arc)?inferzero-\d{4}\.\d{2}\.\d{2}(\.\d{2})?-[0-9a-f]{7}(-dirty)?-win64$',
+                  '^inferzero-\d{4}\.\d{2}\.\d{2}(\.\d{2})?-[0-9a-f]{7}(-dirty)?-kit-win64$') {
 foreach ($kind in @("dir", "zip")) {
   $items = @(Get-ChildItem $dist | Where-Object {
       if ($kind -eq "dir") { $_.PSIsContainer -and $_.Name -match $pkgRe } else { -not $_.PSIsContainer -and $_.BaseName -match $pkgRe -and $_.Extension -eq ".zip" } } |

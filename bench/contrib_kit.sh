@@ -3,14 +3,14 @@
 # Close the server and anything else using the GPU, then from the release folder in a terminal:
 #   bash bench/contrib_kit.sh --model ~/models/your-model.gguf
 # (Windows: powershell -ExecutionPolicy Bypass -File bench\contrib_kit.ps1 -Model C:\models\your-model.gguf)
-# It writes prometheus-kit-<date>.txt in the folder you run it from, with user and computer names and paths taken out,
+# It writes inferzero-kit-<date>.txt in the folder you run it from, with user and computer names and paths taken out,
 # and at the end names the card thread to post it in (#121-#131). With more than one card: --device 0, --device 1 and
 # so on, one run per card. Split models (one model over several cards) are not run by the kit: see #131, step 2 (the
 # runz --gpus N runs).
 # Options:
 #   --model a.gguf[,b.gguf]  the models to measure (one after another)
 #   --device N               which card (ZE_AFFINITY_MASK); one run per card
-#   --out FILE               the file to write (default prometheus-kit-<date>.txt)
+#   --out FILE               the file to write (default inferzero-kit-<date>.txt)
 #   --quick                  one speed run each instead of two
 #   --depth                  also the speed after long prompts (~10-30 more minutes a model)
 #   --full                   the spill scan over the tuner's forms too (an hour or more a model)
@@ -40,7 +40,7 @@
 # A line a step on the console: where the kit is, the time so far and an estimate of what is left (from the model's
 # size at the start, then from step A's run: a run's time on this card). The file is written as the kit goes.
 # Resume: a kit run that did not finish (stopped, an error, the PC off) is taken up by the next one on the same release
-# and commit: the newest unfinished prometheus-kit-*.txt in this folder (or --out's file) keeps its finished steps, and
+# and commit: the newest unfinished inferzero-kit-*.txt in this folder (or --out's file) keeps its finished steps, and
 # only the others run, below them. A step that failed (an exit code, a scan that failed, a server that never listened)
 # runs again.
 # --only: S needs step A's lines and D needs F's context: when no earlier run of this file has them, A or F runs too
@@ -56,10 +56,10 @@
 # kind with the driver's spill bytes ("gemm-layer: form"), and counts them.
 # bench/contrib_kit.ps1 is the same for Windows; the two must stay the same (change both together). Every GPU run goes
 # through bench/gpu_guard.sh. It starts only when no other GPU job runs (a server of yours included: close it first),
-# and stops only the server it started. The runs use the defaults: the shell's ARC_* / PROMETHEUS_* switches are cleared
+# and stops only the server it started. The runs use the defaults: the shell's ARC_* / INFERZERO_* switches are cleared
 # for them (but ARC_DATA_DIR), their names in the file.
 # Nothing personal is written (the file is posted publicly): the models' folders become <model dir>, this folder
-# <prometheus>, the temporary folder <temp> and the home folder ~ (in any casing), the user and host names <user> /
+# <inferzero>, the temporary folder <temp> and the home folder ~ (in any casing), the user and host names <user> /
 # <host> wherever they stand as a word (a name with letters outside ASCII also as a console may mangle it), any other
 # absolute path <path>/<model file> for a given model's file or <file>, and gpu_guard's own lines are left out.
 # Needs GNU sed (its I flag), as every Linux the engine runs on has.
@@ -132,7 +132,7 @@ build_hide() {  # SED_FILE MODEL_DIRS(;) ROOT TEMPS(;) HOME USER HOSTS(;) MODEL_
   : > "$f"
   # (the folders, the longest first, so one inside another (the temporary folder inside home) wins)
   { for d in $mdirs; do [ -n "$d" ] && printf '%s\t<model dir>\n' "$d"; done
-    [ -n "$root" ] && printf '%s\t<prometheus>\n' "$root"
+    [ -n "$root" ] && printf '%s\t<inferzero>\n' "$root"
     for d in $temps; do [ -n "$d" ] && printf '%s\t<temp>\n' "${d%/}"; done
     [ -n "$home" ] && printf '%s\t~\n' "${home%/}"; } |
     awk -F'\t' '{ print length($1) "\t" $0 }' | sort -rn | cut -f2- |
@@ -245,18 +245,18 @@ kit_thread() {  # STEP_A_TEXT
 if [ $SELFTEST = 1 ]; then
   HIDE_SED="$TMP/self.sed"
   E=$'\xc3\xa9' EU=$'\xc3\x89'  # (é, É)
-  build_hide "$HIDE_SED" "/data/llm/qwen" "/home/jos$E/Work - Contoso/prometheus" "/home/jos$E/.cache/tmp" "/home/jos$E" \
+  build_hide "$HIDE_SED" "/data/llm/qwen" "/home/jos$E/Work - Contoso/inferzero" "/home/jos$E/.cache/tmp" "/home/jos$E" \
              "jos$E" "DESKTOP-AB1;desktop-ab1.corp.example" "Qwen3.5-4B-UD-Q4_K_XL.gguf"
   bad=0
   check() {  # IN EXPECTED
     local o; o=$(printf '%s\n' "$1" | hide)
     if [ "$o" = "$2" ]; then echo "ok    in:  $1"; echo "      out: $o"; else bad=$((bad + 1)); echo "WRONG in:  $1"; echo "      out: $o   (expected: $2)"; fi
   }
-  check "cache at /home/jos$E/.prometheus/kernels" "cache at ~/.prometheus/kernels"
-  check "cache at /HOME/JOS$EU/.prometheus/kernels" "cache at ~/.prometheus/kernels"
-  check "cache at /home/jos?/.prometheus/kernels" "cache at ~/.prometheus/kernels"
+  check "cache at /home/jos$E/.inferzero/kernels" "cache at ~/.inferzero/kernels"
+  check "cache at /HOME/JOS$EU/.inferzero/kernels" "cache at ~/.inferzero/kernels"
+  check "cache at /home/jos?/.inferzero/kernels" "cache at ~/.inferzero/kernels"
   check "built in /home/jos$E/.cache/tmp/b1.tmp" "built in <temp>/b1.tmp"
-  check "runz at /home/jos$E/Work - Contoso/prometheus/bin/runz" "runz at <prometheus>/bin/runz"
+  check "runz at /home/jos$E/Work - Contoso/inferzero/bin/runz" "runz at <inferzero>/bin/runz"
   check "expert file /data/other/Flash-Next-IQ3_S.gguf.experts, model /data/llm/qwen/Qwen3.5-4B-UD-Q4_K_XL.gguf" \
         "expert file <path> <model dir>/Qwen3.5-4B-UD-Q4_K_XL.gguf"
   check "a copy /mnt/backup/Qwen3.5-4B-UD-Q4_K_XL.gguf" "a copy <path>/Qwen3.5-4B-UD-Q4_K_XL.gguf"
@@ -288,7 +288,7 @@ if [ $SELFTEST = 1 ]; then
   # (resume, as the .ps1's case: a file stopped in its second model's step E keeps A and S of the first model, A and
   #  the recovered S of the second; not P (exit code), not the E it stopped in; another release or a finished file not)
   kf="$TMP/kit-sample.txt"
-  printf '%s\n' "# prometheus contributor kit, 2026-12-03 08:00" "release: 2026.12.03.01, commit abc1234" "step limit: 600 s" "" \
+  printf '%s\n' "# inferzero contributor kit, 2026-12-03 08:00" "release: 2026.12.03.01, commit abc1234" "step limit: 600 s" "" \
     "# model: a.gguf (2.5 GB)" "" "## A. kernels (ARC_GEMM_PLAN=1)" "model words: dense h8" "" "## P. proof: the golden" \
     "logits base: not made (exit code 1)" "(exit code 1)" "" "## S. spill scan (runz; 8 sets)" "set defaults : 61 kernel forms" \
     "" "# model: b.gguf (15.1 GB)" "" "## A. kernels (ARC_GEMM_PLAN=1)" "loaded: 64 layers" "" \
@@ -306,7 +306,7 @@ if [ $SELFTEST = 1 ]; then
   if [ $okr = 1 ]; then echo "ok    resume: kept $(printf '%s' "${got%\~}" | sed 's/~/, /g')"; else bad=$((bad + 1)); echo "WRONG resume: $st, kept $got"; fi
   # (the card's thread at the end: by the name for the B-series, by the PCI id for the rest)
   while IFS='|' read -r ig nm id want; do
-    th=$(kit_thread "prometheus: kernels compiled by OpenCL platform \"Intel(R) OpenCL Graphics$ig\" ($nm, driver 1, PCI id 0x$id); platforms: x")
+    th=$(kit_thread "inferzero: kernels compiled by OpenCL platform \"Intel(R) OpenCL Graphics$ig\" ($nm, driver 1, PCI id 0x$id); platforms: x")
     if { [ -n "$want" ] && [[ "$th" == "$want "* ]]; } || { [ -z "$want" ] && [ -z "$th" ]; }; then echo "ok    thread for $nm: ${th:-(none: the list)}"
     else bad=$((bad + 1)); echo "WRONG thread for $nm: ${th:-(none)} (expected ${want:-none})"; fi
   done < <(printf '%s\n' ' (integrated)|Intel(R) Arc(TM) Graphics|7d55|#129' '|Intel(R) Arc(TM) Pro B60 Graphics|e211|#121' \
@@ -329,7 +329,7 @@ for i in "${!MODEL_LIST[@]}"; do m="${MODEL_LIST[$i]}"; MODEL_LIST[$i]="$(cd "$(
 #  stop anything it did not start)
 BUSY=$(pgrep -l -x 'runz|serverz|attn_bench|xw_peak|gpu_bench|ref_forward|gemm_check' 2>/dev/null | tr '\n' ' ')
 if [ -n "$BUSY" ]; then echo "Another GPU job runs: $BUSY. Close it (a server of yours too) and start the kit again." >&2; exit 2; fi
-[ -n "$OUT" ] || OUT="$PWD/prometheus-kit-$([ "$SHARED" = 1 ] && printf 'shared-')$(date '+%Y%m%d-%H%M').txt"
+[ -n "$OUT" ] || OUT="$PWD/inferzero-kit-$([ "$SHARED" = 1 ] && printf 'shared-')$(date '+%Y%m%d-%H%M').txt"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT";; esac  # (where it was started, before the cd below)
 HIDE_SED="$TMP/hide.sed"
 MDIRS="" MFILES=""
@@ -345,7 +345,7 @@ REL_LINE=$(printf '%s\n' "release: $REL${COMMIT:+, commit $COMMIT}" | hide)
 RK="$TMP/resume" RESUME=0
 if [ $NO_RESUME = 0 ]; then
   if [ -n "$OUT_GIVEN" ]; then cand=""; [ -f "$OUT" ] && cand="$OUT"
-  else cand=$(ls -t "$PWD"/prometheus-kit-*.txt 2>/dev/null | head -1); fi
+  else cand=$(ls -t "$PWD"/inferzero-kit-*.txt 2>/dev/null | head -1); fi
   if [ -n "$cand" ]; then
     st=$(read_kit "$cand" "$REL_LINE" "$RK")
     # (and the same card and layer: a --device 1 or --shared run's file is not this run's)
@@ -373,7 +373,7 @@ add() {  # LINE: into the file and to the console, the names hidden; gpu_guard's
 
 # the defaults: the shell's switches cleared for the runs (this script's own environment only)
 CLEARED=""
-for v in $(env | sed -n 's/^\(ARC_[A-Za-z0-9_]*\|PROMETHEUS_[A-Za-z0-9_]*\)=.*/\1/p'); do
+for v in $(env | sed -n 's/^\(ARC_[A-Za-z0-9_]*\|INFERZERO_[A-Za-z0-9_]*\)=.*/\1/p'); do
   [ "$v" = ARC_DATA_DIR ] && continue
   CLEARED="${CLEARED:+$CLEARED }$v"
   unset "$v"
@@ -425,7 +425,7 @@ proof() {  # MODEL
   local m="$1" id o code gen dump tsv gc="$ROOT/bin/gemm_check"
   add ""
   add "## P. proof: the golden prompts' logits (tests/gemm_golden.ps1's base and short) and gemm_check --quick"
-  # (the ARC_* / PROMETHEUS_* switches are cleared for every run, as golden clears them; the driver's own variables
+  # (the ARC_* / INFERZERO_* switches are cleared for every run, as golden clears them; the driver's own variables
   #  stay as set, so their names head the proof: a hash unlike the reference may come from one of them)
   [ -n "$RTVARS" ] && add "(driver variables set, not cleared: ${RTVARS% }; a hash unlike golden's may come from them)"
   for id in base short; do
@@ -634,7 +634,7 @@ spill_scan() {  # MODEL
       { [ "$name" = defaults ] || [[ "$l" != "not reached"* ]]; } && add "  $l"
     done < <(printf '%s\n' "$o" | sed -n -E 's/^spill-scan: ((not reached|depth pass|passes run).*)$/\1/p')
     # (a dry set's read of what no kernel wrote: its forms may not be a real run's, said under the set)
-    while IFS= read -r l; do add "  $l"; done < <(printf '%s\n' "$o" | sed -n -E 's/.*prometheus: (--spill-dry: a .*)$/\1/p' | tr -d '\r')
+    while IFS= read -r l; do add "  $l"; done < <(printf '%s\n' "$o" | sed -n -E 's/.*inferzero: (--spill-dry: a .*)$/\1/p' | tr -d '\r')
     # (kernel, spill, private, options, set)
     printf '%s\n' "$o" | sed -n -E 's/^spill-scan: ([^ ]+) \| spill ([0-9]+) \| private ([0-9]+) \| [a-z]+ \| (.*)$/\1\t\2\t\3\t\4/p' |
       awk -F'\t' -v s="$name" '{ sub(/[ \r]+$/, "", $4); print $1 "\t" $2 "\t" $3 "\t" $4 "\t" s }' >> "$forms"
@@ -689,7 +689,7 @@ if [ $RESUME = 1 ]; then
   add ""
   add "# resumed $(date '+%Y-%m-%d %H:%M'): the steps above kept (this release's run that did not finish); the others run below${ONLY:+, only steps$(printf '%s' "$ONLY" | sed 's/ *$//')}"
 else
-add "# prometheus contributor kit, $(date '+%Y-%m-%d %H:%M')"
+add "# inferzero contributor kit, $(date '+%Y-%m-%d %H:%M')"
 add "release: $REL${COMMIT:+, commit $COMMIT}"
 add "OS: $(uname -sr)"
 add "CPU: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -1); RAM: $(awk '/MemTotal/ {printf "%.0f", $2 / 1048576}' /proc/meminfo 2>/dev/null) GB"
@@ -727,7 +727,7 @@ for m in "${MODEL_LIST[@]}"; do
   if [ $RUN_A = 1 ] || [ $NEED_A = 1 ]; then
     [ $RUN_A = 0 ] && echo "  (step A runs too: step S reads its lines)"
     ta=$SECONDS
-    step "$A_KEY" '(gemm-plan|gemm-layer|^prometheus:|^loaded:|^model words:)' ARC_GEMM_PLAN=1 "$m" --bench-pp 512 --n 16
+    step "$A_KEY" '(gemm-plan|gemm-layer|^inferzero:|^loaded:|^model words:)' ARC_GEMM_PLAN=1 "$m" --bench-pp 512 --n 16
     A_OUT="${STEP_OUT:-}"
     RUN_SEC[$m]=$((SECONDS - ta > 5 ? SECONDS - ta : 5))
     # (--shared: the layer's record of step A, one line a kernel form with its route and spill bytes; counted here, the

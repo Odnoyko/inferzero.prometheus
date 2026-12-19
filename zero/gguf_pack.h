@@ -1,9 +1,9 @@
-// prometheus model packages: a MoE model kept without its original GGUF.
+// inferzero model packages: a MoE model kept without its original GGUF.
 //
-//   %USERPROFILE%\.prometheus\zero\models\<name>\<name>.gguf     every tensor except the routed experts, all metadata
+//   %USERPROFILE%\.inferzero\zero\models\<name>\<name>.gguf     every tensor except the routed experts, all metadata
 //                                                              (the experts listed as virtual tensors: name, type,
 //                                                              shape) and "inferzero.package" = 1
-//   %USERPROFILE%\.prometheus\zero\models\<name>\<name>.experts the routed experts in the expert file layout
+//   %USERPROFILE%\.inferzero\zero\models\<name>\<name>.experts the routed experts in the expert file layout
 //                                                              (expert_store.h), built from the source GGUF
 //
 // make_package() reads the source GGUF (one file or split parts, from any drive: a USB disk is fine) once and writes
@@ -154,7 +154,7 @@ inline void verify_package(const GgufFile& src, const std::string& path, const s
   }
   for (const std::string& v : vnames)
     if (!pk.find(v)) bad("expert tensor " + v + " not listed");
-  zlog::eprintf("prometheus: the package checked against its source: %zu tensors, %.2f GB the same, %.1f s\n", keep.size(),
+  zlog::eprintf("inferzero: the package checked against its source: %zu tensors, %.2f GB the same, %.1f s\n", keep.size(),
                 bytes / 1e9, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
@@ -228,7 +228,7 @@ inline Result make_package(const std::string& source, int n_layer_hint = 0) {
             same = false;  // (an unreadable package: refused as before)
           }
           if (same)
-            zlog::eprintf("prometheus: %s was made from %s; this file (%s) has the same tensors: taken as the same model, "
+            zlog::eprintf("inferzero: %s was made from %s; this file (%s) has the same tensors: taken as the same model, "
                           "moved or copied\n", dir.c_str(), prev.c_str(), now.string().c_str());
         }
         if (!same)
@@ -236,7 +236,7 @@ inline Result make_package(const std::string& source, int n_layer_hint = 0) {
                                    " (from " + prev + "; this one is " + now.string() +
                                    "): remove that package first (zero-server, or delete the folder), or rename this file");
       } else {
-        zlog::eprintf("prometheus: %s holds a package whose source is not recorded: taken as this file's\n", dir.c_str());
+        zlog::eprintf("inferzero: %s holds a package whose source is not recorded: taken as this file's\n", dir.c_str());
       }
     }
   }
@@ -291,7 +291,7 @@ inline Result make_package(const std::string& source, int n_layer_hint = 0) {
     Writer w(tmp);
     std::vector<std::string> keys;
     for (const std::string& k : src.kv_order)
-      if (k.rfind("split.", 0) != 0 && k.rfind("prometheus.", 0) != 0) keys.push_back(k);  // (the package keys are written below)
+      if (k.rfind("split.", 0) != 0 && k.rfind("inferzero.", 0) != 0) keys.push_back(k);  // (the package keys are written below)
     w.put<uint32_t>(0x46554747);
     w.put<uint32_t>(3);
     w.put<uint64_t>(keep.size());
@@ -363,7 +363,7 @@ inline Result make_package(const std::string& source, int n_layer_hint = 0) {
     //  so the same fingerprint and records. Without it the package's file was refused at load, "does not match")
     st.float_to_q8 = arch == "inkling2" || arch == "inkling2_loop";
     st.open_or_build(src, source, pre, n_exp, r.experts);
-    if (!st.built) zlog::eprintf("prometheus: the expert file was already there: %s\n", r.experts.c_str());
+    if (!st.built) zlog::eprintf("inferzero: the expert file was already there: %s\n", r.experts.c_str());
     r.expert_bytes = st.file_bytes;
   } catch (...) {
     drop_tmp();
@@ -408,7 +408,7 @@ inline Result make_package(const std::string& source, int n_layer_hint = 0) {
     }
     if (!ok) {  // (the package works without it; only remove-original refuses then)
       fs::remove(rec, e2);
-      zlog::eprintf("prometheus: could not write %s: zero-server remove-original will not delete the original\n",
+      zlog::eprintf("inferzero: could not write %s: zero-server remove-original will not delete the original\n",
               rec.string().c_str());
     }
   }

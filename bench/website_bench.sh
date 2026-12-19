@@ -12,9 +12,9 @@
 # C. KL: 480 tokens of USAGE.md through bin/ref_forward (f32 activations, dequantized weights; kept in
 #    <out>/ref so later runs reuse it) and runz --kl-ref: mean / max KL and how often the top token agrees.
 # Without --models: the usual models found in the Hugging Face cache, the data folder's zero/models ($ARC_DATA_DIR,
-# else ~/.prometheus) and the folders the server reads (serverz --list-models).
+# else ~/.inferzero) and the folders the server reads (serverz --list-models).
 # Every run checks for other GPU programs first (a second program on the GPU spoils the numbers).
-# Programs: bin/runz, bin/ref_forward, bin/serverz, bin/mgpu_probe. A relative --out is taken from the prometheus folder,
+# Programs: bin/runz, bin/ref_forward, bin/serverz, bin/mgpu_probe. A relative --out is taken from the inferzero folder,
 # as in the .ps1. Bash and the system's tools only (awk, sed, grep, coreutils): no Python, no jq.
 set -u
 
@@ -35,7 +35,7 @@ bench/website_bench.ps1). Writes <out>/results.jsonl and <out>/summary.md.
   --models A.gguf B.gguf ...  the models (.gguf), up to the next option (default: the usual models found in the
                               Hugging Face cache, the data folder and the folders the server reads)
   --sizes 128 512 ...         prompt sizes in tokens (default 128 512 2048 8192 32768 131072; 128,512 works too)
-  --out DIR                   the results folder (default bench/results/website, from the prometheus folder)
+  --out DIR                   the results folder (default bench/results/website, from the inferzero folder)
   --gen N                     tokens generated after each prompt size (default 64)
   --cooldown N                seconds of rest before every run (default 20)
   --skip-kl                   no KL against the f32 reference (phase C)
@@ -99,8 +99,8 @@ done
 [ "$SIZES_GIVEN" = 1 ] || SIZES=(128 512 2048 8192 32768 131072)
 
 if [ ! -e "$RUNZ" ]; then printf 'bin/runz not found\n' >&2; exit 1; fi
-# (model paths as given, from the current folder, else from the prometheus folder, where the .ps1 runs;
-#  --out from the prometheus folder)
+# (model paths as given, from the current folder, else from the inferzero folder, where the .ps1 runs;
+#  --out from the inferzero folder)
 if [ ${#MODELS[@]} -gt 0 ]; then
   for i in "${!MODELS[@]}"; do
     m="${MODELS[$i]}"
@@ -119,18 +119,18 @@ hub_dir() {  # the Hugging Face cache, as the engine (src/platform.h hf_home_hub
   elif [ "${XDG_CACHE_HOME:-}" != "" ] && [ "${XDG_CACHE_HOME:0:1}" = "/" ]; then printf '%s/huggingface/hub' "$XDG_CACHE_HOME"
   else printf '%s/.cache/huggingface/hub' "${HOME:-.}"; fi
 }
-app_dir() {  # the data folder as the engine finds it (src/app_dir.h): ARC_DATA_DIR, else ~/.prometheus
-  if [ -n "${ARC_DATA_DIR:-}" ]; then printf '%s' "$ARC_DATA_DIR"; else printf '%s/.prometheus' "${HOME:-.}"; fi
+app_dir() {  # the data folder as the engine finds it (src/app_dir.h): ARC_DATA_DIR, else ~/.inferzero
+  if [ -n "${ARC_DATA_DIR:-}" ]; then printf '%s' "$ARC_DATA_DIR"; else printf '%s/.inferzero' "${HOME:-.}"; fi
 }
 HUB=$(hub_dir)
 PKG="$(app_dir)/zero/models"
 
 TMP="${TMPDIR:-/tmp}"
-Q="$TMP/prometheus-website-q.txt"
-KLTEXT="$TMP/prometheus-website-kl.txt"
-RUNOUT=$(mktemp "$TMP/prometheus-website-run.XXXXXX") || exit 1
-ROWS=$(mktemp "$TMP/prometheus-website-rows.XXXXXX") || exit 1  # (this run's rows, for summary.md)
-LISTED=$(mktemp "$TMP/prometheus-website-listed.XXXXXX") || exit 1  # (the server's models: path TAB drafter)
+Q="$TMP/inferzero-website-q.txt"
+KLTEXT="$TMP/inferzero-website-kl.txt"
+RUNOUT=$(mktemp "$TMP/inferzero-website-run.XXXXXX") || exit 1
+ROWS=$(mktemp "$TMP/inferzero-website-rows.XXXXXX") || exit 1  # (this run's rows, for summary.md)
+LISTED=$(mktemp "$TMP/inferzero-website-listed.XXXXXX") || exit 1  # (the server's models: path TAB drafter)
 trap 'rm -f "$Q" "$KLTEXT" "$RUNOUT" "$ROWS" "$LISTED"' EXIT
 
 # ---- numbers: as .NET formats them (the .ps1's [string]::Format with the invariant culture), so the lines and
@@ -521,10 +521,10 @@ for m in "${MODELS[@]}"; do
     fi
     if [ -e "$rb" ]; then
       run -- "$m" --tokens-file "$ids" --kl-ref "$rb"
-      kl=$(num "$RUNOUT" 'KL\(ref \|\| prometheus\) = ([0-9.]+)')
+      kl=$(num "$RUNOUT" 'KL\(ref \|\| inferzero\) = ([0-9.]+)')
       if [ -z "$kl" ]; then  # (once more after the cooldown: a GPU that was lost just before may be back; #99)
         run -- "$m" --tokens-file "$ids" --kl-ref "$rb"
-        kl=$(num "$RUNOUT" 'KL\(ref \|\| prometheus\) = ([0-9.]+)')
+        kl=$(num "$RUNOUT" 'KL\(ref \|\| inferzero\) = ([0-9.]+)')
       fi
       if [ -z "$kl" ]; then  # (no numbers: say why, not a line of empty fields)
         kerr=$(grep -a -i -m1 -E 'GPU lost|device lost|hang|error|cannot|failed|exception|out of' "$RUNOUT" | head -n 1)
@@ -573,7 +573,7 @@ SUM_GPU="$gpu" SUM_COMMIT="$commit" SUM_STAMP="$stamp" awk -F '\t' -v sizes="${S
     head = "| Model |"; rule = "|---|"
     for (i = 1; i <= ns; i++) { head = head " " sz[i] " |"; rule = rule (i > 1 ? "|" : "") "---" }
     rule = rule "|"
-    print "# prometheus benchmarks"; print ""
+    print "# inferzero benchmarks"; print ""
     print ENVIRON["SUM_GPU"] "; commit " ENVIRON["SUM_COMMIT"] "; " ENVIRON["SUM_STAMP"] "."; print ""
     print "## Prompt processing (tok/s) and time to first token"; print ""; print head; print rule
     for (j = 1; j <= nm; j++) {

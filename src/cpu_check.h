@@ -12,7 +12,7 @@
 #endif
 #include <immintrin.h>
 
-namespace prometheus_cpu {
+namespace inferzero_cpu {
 inline bool has_avx2() {
 #ifndef _WIN32
   // (GCC / Clang: libgcc's CPU model, which counts AVX only when the OS saves the registers, as the xgetbv test below.
@@ -50,10 +50,10 @@ struct Check {
   Check() {
     if (has_avx2()) return;
 #ifndef _WIN32
-    fputs("prometheus: these programs were built for a CPU with instructions this one lacks (the packages: AVX2 and FMA, "
+    fputs("inferzero: these programs were built for a CPU with instructions this one lacks (the packages: AVX2 and FMA, "
           "Haswell / Zen or newer). Build them on this machine with build.sh: it builds for the CPU it runs on.\n", stderr);
 #else
-    fputs("prometheus needs a CPU with AVX2 and FMA (Intel Core 4th generation / Haswell or newer, AMD Zen or newer); "
+    fputs("inferzero needs a CPU with AVX2 and FMA (Intel Core 4th generation / Haswell or newer, AMD Zen or newer); "
           "this one has none, so the programs cannot run here.\n", stderr);
 #endif
     fflush(stderr);
@@ -61,4 +61,4 @@ struct Check {
   }
 };
 static Check check_;
-}  // namespace prometheus_cpu
+}  // namespace inferzero_cpu

@@ -98,7 +98,7 @@
         } catch (...) {
         }
         if (!ok) {
-          zlog::eprintf("prometheus: --mtp-model %s: not a drafter of this model; one next to the model is taken instead, if any\n",
+          zlog::eprintf("inferzero: --mtp-model %s: not a drafter of this model; one next to the model is taken instead, if any\n",
                         dpath.c_str());
           dpath.clear();
         }

@@ -94,17 +94,17 @@
       const double rel = top > 0 ? worst / top : 1e30;
       state = rel <= tol ? 1 : -1;
       if (state > 0)
-        zlog::eprintf("prometheus: Inkling 2: the prompt attention of %s on XMX%s (%s, %d x 8 rows a "
+        zlog::eprintf("inferzero: Inkling 2: the prompt attention of %s on XMX%s (%s, %d x 8 rows a "
                       "work-group; against ink_attn_pt: max difference %.1e of the output range)\n",
                       kind, attn_xemu() ? " (DPAS emulated: tests)" : "", ink_x_name(),
                       attn_plan().ink_x8 ? kInkX8Groups : kInkXGroups, rel);
       else
-        zlog::eprintf("prometheus: %s differs from ink_attn_pt by %.2e of the output range (more than %.0e) in "
+        zlog::eprintf("inferzero: %s differs from ink_attn_pt by %.2e of the output range (more than %.0e) in "
                       "%s: ink_attn_pt there (please report)\n", ink_x_name(), rel, tol, kind);
     } catch (const zrt::GpuWaitError&) {
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("prometheus: %s does not run in %s here (%s): ink_attn_pt\n", ink_x_name(), kind, e.what());
+      zlog::eprintf("inferzero: %s does not run in %s here (%s): ink_attn_pt\n", ink_x_name(), kind, e.what());
       state = -1;
     }
     return state > 0;

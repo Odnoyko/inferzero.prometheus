@@ -158,7 +158,7 @@
       wddm_cap_ = wddm_room(b, u) ? b : UINT64_MAX;
       static std::atomic<int> said{0};
       if (wddm_cap_ < v && said.exchange(1) == 0)
-        zlog::eprintf("prometheus: Windows lets this process keep %.2f GiB on the GPU (its WDDM budget, read from \"%s\"), "
+        zlog::eprintf("inferzero: Windows lets this process keep %.2f GiB on the GPU (its WDDM budget, read from \"%s\"), "
                       "less than the card's %.2f GiB: the memory plans count %.2f (ARC_WDDM_BUDGET=0: the card's)\n",
                       wddm_cap_ / 1073741824.0, wddm_name_.c_str(), v / 1073741824.0, wddm_cap_ / 1073741824.0);
     }
@@ -205,10 +205,10 @@
     uint64_t have = 0;
     const bool told = free_now(have);
     if (first && told)
-      LOG_INF("prometheus: the %s encoder takes %.2f GiB of GPU memory, %.2f GiB are free\n", what, need / 1073741824.0,
+      LOG_INF("inferzero: the %s encoder takes %.2f GiB of GPU memory, %.2f GiB are free\n", what, need / 1073741824.0,
               have / 1073741824.0);
     else if (first && !zrt::integrated())
-      LOG_INF("prometheus: the %s encoder takes %.2f GiB of GPU memory (the system does not tell how much is free)\n",
+      LOG_INF("inferzero: the %s encoder takes %.2f GiB of GPU memory (the system does not tell how much is free)\n",
               what, need / 1073741824.0);
     if (!told) return;
     for (int i = 0; have < need && i < 8 && zrt::oom_hook && zrt::oom_hook(); ++i)
@@ -268,17 +268,17 @@
     if ((lim < v || (capped && aa > 0)) && share_said().exchange(1) == 0) {
       const uint64_t ta = igpu::total_cap(ram);
       if (lim == v)
-        zlog::eprintf("prometheus: the integrated GPU's share counted as %.2f GiB (ARC_GPU_MEM_GB); the %.2f GiB of RAM "
+        zlog::eprintf("inferzero: the integrated GPU's share counted as %.2f GiB (ARC_GPU_MEM_GB); the %.2f GiB of RAM "
                       "available at load less %.2f GiB kept for the system would allow %.2f GiB\n", lim / 1073741824.0,
                       avail / 1073741824.0, igpu::avail_floor(ram) / 1073741824.0, aa / 1073741824.0);
       else if (aa > 0 && (ta == 0 || aa < ta))
-        zlog::eprintf("prometheus: the integrated GPU's share %.2f GiB counted as %.2f GiB: the %.2f GiB of RAM available at "
+        zlog::eprintf("inferzero: the integrated GPU's share %.2f GiB counted as %.2f GiB: the %.2f GiB of RAM available at "
                       "load less %.2f GiB kept for the system (%.2f GiB of RAM; ARC_GPU_MEM_GB lowers it further, never "
                       "raises it)\n",
                       v / 1073741824.0, lim / 1073741824.0, avail / 1073741824.0, igpu::avail_floor(ram) / 1073741824.0,
                       ram / 1073741824.0);
       else
-        zlog::eprintf("prometheus: the integrated GPU's share %.2f GiB counted as %.2f GiB: %.2f GiB of the %.2f GiB of "
+        zlog::eprintf("inferzero: the integrated GPU's share %.2f GiB counted as %.2f GiB: %.2f GiB of the %.2f GiB of "
                       "RAM kept for the system (ARC_GPU_MEM_GB lowers it further)\n", v / 1073741824.0,
                       lim / 1073741824.0, (ram - lim) / 1073741824.0, ram / 1073741824.0);
     }
@@ -404,7 +404,7 @@
     if (!tp_on() || opt.tp_rank == 0) {
       char t[96] = "";
       if (tier_left) snprintf(t, sizeof t, " and %.1f for the RAM tier's part not filled yet", tier_left / 1073741824.0);
-      zlog::eprintf("prometheus: prompt checkpoints: up to %.2f GiB of host RAM (ARC_PROMPT_CKPT_GB %.2f; the RAM free "
+      zlog::eprintf("inferzero: prompt checkpoints: up to %.2f GiB of host RAM (ARC_PROMPT_CKPT_GB %.2f; the RAM free "
                     "now, %.1f GiB, less 2 for the system%s)\n",
                     ckpt_cap_ * N / 1073741824.0, opt.ckpt_gb, avail / 1073741824.0, t);
     }
@@ -492,7 +492,7 @@
       const char* e = getenv("ARC_DRIVER_RESERVE_GB");
       double g = e ? atof(e) : 0.5;
       if (!(g >= 0.0 && g <= 8.0)) {
-        zlog::eprintf("prometheus: ARC_DRIVER_RESERVE_GB=%s not in 0..8: 0.5\n", e);
+        zlog::eprintf("inferzero: ARC_DRIVER_RESERVE_GB=%s not in 0..8: 0.5\n", e);
         g = 0.5;
       }
       return g * 1073741824.0;
@@ -555,7 +555,7 @@
       slot_real_bytes_ = per;
       slot_est_bytes_ = est;
       if (per > est + est / 100 || getenv("ARC_SLOT_BYTES"))
-        zlog::eprintf("prometheus: a slot takes %.1f MiB, slot_bytes() counts %.1f MiB\n", per / 1048576.0, est / 1048576.0);
+        zlog::eprintf("inferzero: a slot takes %.1f MiB, slot_bytes() counts %.1f MiB\n", per / 1048576.0, est / 1048576.0);
     }
     slot_ptrs_.assign(n, {});
     slot_host_.assign(n, SlotHost());

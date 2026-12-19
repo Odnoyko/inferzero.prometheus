@@ -1,6 +1,6 @@
-# Contributing to prometheus
+# Contributing to inferzero
 
-prometheus is far from what Intel's GPUs can do. On every card we have measured, prompt processing and generation
+inferzero is far from what Intel's GPUs can do. On every card we have measured, prompt processing and generation
 leave a large share of the hardware unused, and the cards and setups we have never seen are the biggest unknowns.
 Help of two kinds moves it most: **measurements from your hardware** and **code**.
 
@@ -28,7 +28,7 @@ The open work, in order, is in [QUEUE.md](QUEUE.md) ("Open now" at the top) and
 This is the most useful thing most people can do: we can only tune for a card someone has measured.
 
 1. Download the latest release ([Windows zip or Linux tar.gz](https://github.com/rizagp/inferzero/releases/latest))
-   **and its kit** (`prometheus-<version>-kit-win64.zip` or `-kit-linux-x64.tar.gz`, from the release after 2026.12.18.03): unpack the
+   **and its kit** (`inferzero-<version>-kit-win64.zip` or `-kit-linux-x64.tar.gz`, from the release after 2026.12.18.03): unpack the
    kit over the release's folder. It holds the test tools, the contributor kit's scripts and the sources. Then get a
    model with the launcher (or `setup.cmd`). Close the server or anything else using the GPU.
 2. Run the contributor kit. On Windows, open the release folder, type `powershell` in File Explorer's address bar and
@@ -37,7 +37,7 @@ This is the most useful thing most people can do: we can only tune for a card so
    powershell -ExecutionPolicy Bypass -File bench\contrib_kit.ps1 -Model C:\models\your-model.gguf
    ```
    On Linux, from the release folder in a terminal: `bash bench/contrib_kit.sh --model ~/models/your-model.gguf`.
-   It writes a file named `prometheus-kit-<date>.txt` in the folder, with user and computer names and paths taken out.
+   It writes a file named `inferzero-kit-<date>.txt` in the folder, with user and computer names and paths taken out.
    With more than one card, add `-Device 0`, `-Device 1` and so on (`--device N` on Linux), one run per card.
 3. Several cards running one model: run these one after another, twice each, alternating, and copy the lines with
    tok/s (`--gpus 3` and `--gpus 4` too if you have the cards; `bin/runz` on Linux):
@@ -171,7 +171,7 @@ own format, so don't spend time polishing those; the credit stays yours in the C
 
 ## 3. A new model
 
-A model in prometheus is more than its forward pass. It runs on every Intel GPU kind the engine supports, from every
+A model in inferzero is more than its forward pass. It runs on every Intel GPU kind the engine supports, from every
 weight type the engine reads, on one GPU or split over several, behind the server's features. A new model has to do
 all of that before it is listed. This section says what that means, where the code goes, and how it is checked.
 
@@ -182,7 +182,7 @@ the checks below. [docs/pull-requests.md](docs/pull-requests.md) says how it is 
 ### 3.1 Before any code: an issue
 
 Open an issue, not a pull request. In it:
-- **the model and why:** how it does against the models prometheus already runs, in real use (coding, reasoning, tool
+- **the model and why:** how it does against the models inferzero already runs, in real use (coding, reasoning, tool
   calls) rather than only benchmark tables. We decide on quality first: LFM2 (#94) was fast but weaker in use and
   wasn't taken;
 - **its graph's source:** where the forward pass is defined (for example llama.cpp's `src/models/<name>.cpp`), and
@@ -191,7 +191,7 @@ Open an issue, not a pull request. In it:
 - **who will test it, and on which cards.** We develop on one laptop with an integrated GPU, so much of a new model's
   testing rests on you and other owners. A model too large for that laptop can't be checked here at all.
 
-Wait for a yes on the issue. A model that differs only in sizes from one prometheus runs (a new Qwen3.5 dense size)
+Wait for a yes on the issue. A model that differs only in sizes from one inferzero runs (a new Qwen3.5 dense size)
 may need no engine code at all: say so in the issue.
 
 ### 3.2 What a model must support before it is listed

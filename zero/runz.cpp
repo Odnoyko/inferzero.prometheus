@@ -1,9 +1,9 @@
-// prometheus driver: feeds token ids, prints top logits and a greedy continuation; or benchmarks prefill.
+// inferzero driver: feeds token ids, prints top logits and a greedy continuation; or benchmarks prefill.
 // usage (every option: runz --help):
 //   runz model.gguf (PROMPT | --text-file F | --tokens 1,2,3 | --tokens-file ids.txt) [--n 16] [--prof] [--chunk N] [--ctx N]
 //   runz model.gguf --bench-pp 2048 [--prof]
 #include "../src/full_speed.h"
-#include "engine.h"  // prometheus (Level Zero)
+#include "engine.h"  // inferzero (Level Zero)
 #include "mtp_generation.h"
 #include "../src/tokenizer.h"
 #include "../tools/sampler.h"  // (--sample-check: the server's sampler on compacted rows)
@@ -125,7 +125,7 @@ static void kl_flip(size_t pos, const float* l, const float* rr, size_t V) {
     }
   }
   if (!on || te == t1) return;
-  printf("flip pos %zu: ref top %zu (p %.4f), 2nd %zu (p %.4f), margin %.4f | prometheus top %zu (ref p %.4f)\n", pos, t1,
+  printf("flip pos %zu: ref top %zu (p %.4f), 2nd %zu (p %.4f), margin %.4f | inferzero top %zu (ref p %.4f)\n", pos, t1,
          std::exp((double)rr[t1]), t2, std::exp((double)rr[t2]), (double)rr[t1] - rr[t2], te, std::exp((double)rr[te]));
 }
 static void top_k(const std::vector<float>& logits, int k, std::vector<std::pair<int, float>>& out) {
@@ -473,7 +473,7 @@ static int run_pp(const std::string& model, const EngineOptions& eo, int gpus, c
   fflush(stdout);
   {  // (as one GPU's check: a line per stage that does not fit; --must-fit exits with code 6 then)
     const std::vector<std::string> fw = pp.fit_warnings();
-    for (const std::string& w : fw) zlog::eprintf("prometheus: %s\n", w.c_str());
+    for (const std::string& w : fw) zlog::eprintf("inferzero: %s\n", w.c_str());
     if (must_fit && !fw.empty()) return 6;
   }
   auto ms_since = [](std::chrono::steady_clock::time_point t) {
@@ -744,7 +744,7 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
   fflush(stdout);
   {  // (as one GPU's check: a line per GPU that does not fit; --must-fit exits with code 6 then)
     const std::vector<std::string> fw = tp.fit_warnings();
-    for (const std::string& w : fw) zlog::eprintf("prometheus: %s\n", w.c_str());
+    for (const std::string& w : fw) zlog::eprintf("inferzero: %s\n", w.c_str());
     if (must_fit && !fw.empty()) return 6;
   }
   auto ms_since = [](std::chrono::steady_clock::time_point t) {
@@ -848,7 +848,7 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
         mxk = std::max(mxk, kl);
         agree += (std::max_element(l.begin(), l.end()) - l.begin()) == (std::max_element(rr, rr + V) - rr); kl_flip(r, l.data(), rr, V);
       }
-      printf("KL prompt path (ref || prometheus) = %.5f (mean over %zu positions, max %.5f), top-1 agreement %d/%zu%s\n",
+      printf("KL prompt path (ref || inferzero) = %.5f (mean over %zu positions, max %.5f), top-1 agreement %d/%zu%s\n",
              sum / prompt.size(), prompt.size(), mxk, agree, prompt.size(), kl_ties().c_str());
       for (int r = 0; r < gpus; ++r) tp.shard(r).keep_rows = false;
       tp.reset();
@@ -881,7 +881,7 @@ static int run_tp(const std::string& model, const EngineOptions& eo, int gpus, c
         agree_t += same;
       }
     }
-    printf("KL decode path (ref || prometheus) = %.5f (mean over %zu positions, max %.5f), top-1 agreement %d/%zu%s\n",
+    printf("KL decode path (ref || inferzero) = %.5f (mean over %zu positions, max %.5f), top-1 agreement %d/%zu%s\n",
            sum / prompt.size(), prompt.size(), mxk, agree, prompt.size(), kl_ties().c_str());
     if (prompt.size() > half)
       printf("KL decode tail, positions %zu-%zu = %.5f (max %.5f), top-1 agreement %d/%zu, without near-ties: %zu / %zu (%.1f %%)\n",
@@ -1490,7 +1490,7 @@ static int run_main(int argc, char** argv) {
       const double ram = (double)plat::ram_available() - 4.0 * GiB;
       if (host * 4.0 <= ram) {
         eo.host_weights_gb = host / GiB;
-        zlog::eprintf("prometheus: the tight plan needs %.2f GiB of GPU memory, over the %.2f GiB card: %.2f GiB of the "
+        zlog::eprintf("inferzero: the tight plan needs %.2f GiB of GPU memory, over the %.2f GiB card: %.2f GiB of the "
                       "weights in host memory instead of %.2f (a dry load, as serverz's --ctx auto; ARC_HOST_WEIGHTS_GB=N "
                       "sets it)\n", probe.gpu_bytes / GiB, probe.device_mem() / GiB, host / GiB,
                       probe.host_weight_bytes() / GiB);
@@ -1499,7 +1499,7 @@ static int run_main(int argc, char** argv) {
   }
   Engine eng(model, eo);
   if (const double w8b = eng.w8_resident_bytes(); w8b > 0)
-    zlog::eprintf("prometheus: W8 resident for faster prompts: %.2f GiB of %s hold the decoded weights (a speed choice, not "
+    zlog::eprintf("inferzero: W8 resident for faster prompts: %.2f GiB of %s hold the decoded weights (a speed choice, not "
                   "a leak; --budget 0 decodes them just in time)\n",
                   w8b / 1073741824.0, zrt::integrated() ? "system RAM (the GPU's share)" : "GPU memory");
   // (the logits that are tokens: Inkling 2's head has rows past its vocabulary, -inf; ref_forward writes the vocabulary)
@@ -1536,14 +1536,14 @@ static int run_main(int argc, char** argv) {
     fflush(stdout);
     if (getenv("ARC_FIT_PARTS")) {  // (diagnostics: the memory count the fit check reads, by part)
       const auto m = eng.mem_parts(eng.ctx);
-      zlog::eprintf("prometheus: memory: GPU %.3f GiB = loaded %.3f (weights %.3f, MTP %.3f, buffers %.3f, context %.3f at %d) + "
+      zlog::eprintf("inferzero: memory: GPU %.3f GiB = loaded %.3f (weights %.3f, MTP %.3f, buffers %.3f, context %.3f at %d) + "
                     "after the load %.3f; ctx_bytes / %d tokens\n",
                     eng.gpu_bytes / GiB, eng.loaded_bytes() / GiB, m.weights / GiB, m.mtp / GiB, m.buffers / GiB,
                     m.context / GiB, eng.ctx, ((double)eng.gpu_bytes - (double)eng.loaded_bytes()) / GiB, eng.ctx);
     }
     if (!eng.fits_share()) {
       const int fit = eng.max_fitting_ctx();
-      zlog::eprintf("prometheus: does not fit: %.2f GiB of GPU memory for a context of %d%s%s, over the %.2f GiB share "
+      zlog::eprintf("inferzero: does not fit: %.2f GiB of GPU memory for a context of %d%s%s, over the %.2f GiB share "
                       "less %.1f for the driver; expect paging and far lower speeds (%s)\n",
               eng.gpu_bytes / GiB, eng.ctx, eo.mtp ? " with drafting" : "",
               eng.host_weight_bytes() ? (", " + std::to_string((int)(eng.host_weight_bytes() / 1048576)) + " MiB of the weights in host memory too").c_str() : "",
@@ -2735,7 +2735,7 @@ static int run_main(int argc, char** argv) {
         }
       }
       const size_t n = toks.size() - from;
-      printf("KL decode path (ref || prometheus) = %.5f (mean over %zu positions, max %.5f), top-1 agreement %d/%zu%s\n",
+      printf("KL decode path (ref || inferzero) = %.5f (mean over %zu positions, max %.5f), top-1 agreement %d/%zu%s\n",
              sum / n, n, mxk, agree, n, kl_ties().c_str());
       if (toks.size() > half)
         printf("KL decode tail, positions %zu-%zu = %.5f (max %.5f), top-1 agreement %d/%zu, without near-ties: %zu / %zu (%.1f %%)\n",
@@ -2787,7 +2787,7 @@ static int run_main(int argc, char** argv) {
     printf("top-10 next token:");
     for (auto& [id, p] : tk) printf(" %d(%.4f)", id, p);
     if (!kl_ref.empty()) {
-      // KL(reference || prometheus) over the full vocabulary; the reference file holds f32 log-probs of the last
+      // KL(reference || inferzero) over the full vocabulary; the reference file holds f32 log-probs of the last
       // position, or of every prompt position (then the KL is averaged over the prompt; single-chunk prompts).
       const size_t V = eng.hp.inkling ? VK : lg.size();
       auto kl_of = [&](const std::vector<float>& l, const float* ref) {
@@ -2807,7 +2807,7 @@ static int run_main(int argc, char** argv) {
       const size_t kl_from = getenv("ARC_KL_FROM") ? std::min<size_t>(atoi(getenv("ARC_KL_FROM")), toks.size() - 1) : 0,
                    kl_c0 = rest0 + (toks.size() - rest0 - 1) / eng.max_chunk * eng.max_chunk;
       if (ref.size() == V) {
-        printf("\nKL(ref || prometheus) = %.5f", kl_of(lg, ref.data()));
+        printf("\nKL(ref || inferzero) = %.5f", kl_of(lg, ref.data()));
       } else if (ref.size() == V * (toks.size() - kl_from) && kl_from >= kl_c0) {
         const std::vector<float> last(lg.begin(), lg.end());  // logits_at() overwrites the shared logits buffer
         double sum = 0, mx = 0;
@@ -2842,7 +2842,7 @@ static int run_main(int argc, char** argv) {
             const size_t te = std::max_element(l.begin(), l.end()) - l.begin(), tr = std::max_element(rr, rr + V) - rr;
             if (r + 1 < toks.size()) {
               const int nx = toks[r + 1];
-              printf("pos %zu KL %.3f | next %d: prometheus p %.4f, ref p %.4f | top prometheus %zu (%.3f), ref %zu (%.3f)\n", r, k,
+              printf("pos %zu KL %.3f | next %d: inferzero p %.4f, ref p %.4f | top inferzero %zu (%.3f), ref %zu (%.3f)\n", r, k,
                      nx, std::exp((double)l[nx] - lm) / z, std::exp((double)rr[nx]), te, std::exp((double)l[te] - lm) / z, tr,
                      std::exp((double)rr[tr]));
             } else {
@@ -2855,7 +2855,7 @@ static int run_main(int argc, char** argv) {
           kl_flip(r, l.data(), rr, V);
         }
         const size_t n = toks.size() - kl_from;
-        printf("\nKL(ref || prometheus) = %.5f (mean over %zu positions, max %.5f), top token agrees %d / %zu%s",
+        printf("\nKL(ref || inferzero) = %.5f (mean over %zu positions, max %.5f), top token agrees %d / %zu%s",
                sum / n, n, mx, agree, n, kl_ties().c_str());
         if (g_ref_tail.empty())  // (a compact reference has no full rows to compare: read_kl_ref)
           printf("\nlogits against the reference: relative L2 %.3f %%, worst cosine %.6f, top-5 overlap %.3f",

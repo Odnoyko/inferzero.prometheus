@@ -1,6 +1,6 @@
 # Coding standards
 
-How prometheus's code is written. The rules that every change must pass are in [AGENTS.md](../AGENTS.md) and
+How inferzero's code is written. The rules that every change must pass are in [AGENTS.md](../AGENTS.md) and
 [CONTRIBUTING.md](../CONTRIBUTING.md) section 2. This page adds how the code looks and where things go, so a pull
 request reads like the rest of the engine. When a file does something differently, follow the file.
 

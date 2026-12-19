@@ -3,14 +3,14 @@
 # address bar and press Enter, then run (with your model's path):
 #   powershell -ExecutionPolicy Bypass -File bench\contrib_kit.ps1 -Model C:\models\your-model.gguf
 # (Linux: bash bench/contrib_kit.sh --model ~/models/your-model.gguf)
-# It writes prometheus-kit-<date>.txt in the folder you run it from, with user and computer names and paths taken out,
+# It writes inferzero-kit-<date>.txt in the folder you run it from, with user and computer names and paths taken out,
 # and at the end names the card thread to post it in (#121-#131). With more than one card: -Device 0, -Device 1 and so
 # on, one run per card. Split models (one model over several cards) are not run by the kit: see #131, step 2 (the
 # runz --gpus N runs).
 # Options:
 #   -Model a.gguf[,b.gguf]  the models to measure (one after another)
 #   -Device N               which card (ZE_AFFINITY_MASK); one run per card
-#   -Out FILE               the file to write (default prometheus-kit-<date>.txt)
+#   -Out FILE               the file to write (default inferzero-kit-<date>.txt)
 #   -Quick                  one speed run each instead of two
 #   -Depth                  also the speed after long prompts (~10-30 more minutes a model)
 #   -Full                   the spill scan over the tuner's forms too (an hour or more a model)
@@ -40,7 +40,7 @@
 # A line a step on the console: where the kit is, the time so far and an estimate of what is left (from the model's
 # size at the start, then from step A's run: a run's time on this card). The file is saved after every step.
 # Resume: a kit run that did not finish (stopped, an error, the PC off) is taken up by the next one on the same release
-# and commit: the newest unfinished prometheus-kit-*.txt in this folder (or -Out's file) keeps its finished steps, and
+# and commit: the newest unfinished inferzero-kit-*.txt in this folder (or -Out's file) keeps its finished steps, and
 # only the others run, below them. A step that failed (an exit code, a scan that failed, a server that never listened)
 # runs again.
 # -Only: S needs step A's lines and D needs F's context: when no earlier run of this file has them, A or F runs too
@@ -56,10 +56,10 @@
 # kind with the driver's spill bytes ("gemm-layer: form"), and counts them.
 # bench/contrib_kit.sh is the same for Linux; the two must stay the same (change both together). Every GPU run goes
 # through bench\gpu_guard.ps1. It starts only when no other GPU job runs (a server of yours included: close it first),
-# and stops only the server it started. The runs use the defaults: the shell's ARC_* / PROMETHEUS_* switches are cleared
+# and stops only the server it started. The runs use the defaults: the shell's ARC_* / INFERZERO_* switches are cleared
 # for them (but ARC_DATA_DIR) and put back after, their names in the file.
 # Nothing personal is written (the file is posted publicly): the models' folders become <model dir>, this folder
-# <prometheus>, the temporary folder <temp> and the profile ~ (each in any casing, either slash, its 8.3 short form too),
+# <inferzero>, the temporary folder <temp> and the profile ~ (each in any casing, either slash, its 8.3 short form too),
 # the user and computer names <user> / <host> wherever they stand as a word (a name with letters outside ASCII also as
 # the console may mangle it), any other absolute path <path>\<model file> for a given model's file or <file>, and
 # gpu_guard's own lines are left out. Windows PowerShell 5.1 and 7.
@@ -103,7 +103,7 @@ function Get-NamePattern([string]$n) {
 function New-HideList([string[]]$modelDirs, [string]$rootDir, [string[]]$tempDirs, [string[]]$profileDirs) {
   $pairs = New-Object System.Collections.ArrayList
   foreach ($d in $modelDirs) { if ($d) { [void]$pairs.Add(@($d, "<model dir>")) } }
-  if ($rootDir) { [void]$pairs.Add(@($rootDir, "<prometheus>")) }
+  if ($rootDir) { [void]$pairs.Add(@($rootDir, "<inferzero>")) }
   foreach ($d in $tempDirs) { if ($d) { [void]$pairs.Add(@($d.TrimEnd('\'), "<temp>")) } }
   foreach ($d in $profileDirs) { if ($d) { [void]$pairs.Add(@($d.TrimEnd('\'), "~")) } }
   # (the longest first, so a folder inside another (the temporary folder inside the profile) wins)
@@ -253,15 +253,15 @@ if ($SelfTest) {
   # fixed cases, checked against the expected text: a user name with a letter outside ASCII (also as mangled), the 8.3
   # temporary folder, this folder under "OneDrive - <company>", another model's file, a gpu_guard line, a short name
   $tp = "C:\Users\Jos" + [char]0xE9 + "\AppData\Local\Temp"
-  $hl = New-HideList @("D:\llm\qwen") ("C:\Users\Jos" + [char]0xE9 + "\OneDrive - Contoso\prometheus") @($tp, "C:\Users\JOS~1\AppData\Local\Temp") @(("C:\Users\Jos" + [char]0xE9), "C:\Users\JOS~1")
+  $hl = New-HideList @("D:\llm\qwen") ("C:\Users\Jos" + [char]0xE9 + "\OneDrive - Contoso\inferzero") @($tp, "C:\Users\JOS~1\AppData\Local\Temp") @(("C:\Users\Jos" + [char]0xE9), "C:\Users\JOS~1")
   $nl = Get-Names ("Jos" + [char]0xE9) @("DESKTOP-AB1", "desktop-ab1.corp.example")
   $mf = @("Qwen3.5-4B-UD-Q4_K_XL.gguf")
   $cases = @(
-    @(("cache at C:\Users\Jos" + [char]0xE9 + "\.prometheus\kernels"), "cache at ~\.prometheus\kernels"),
-    @(("cache at c:/users/JOS" + [char]0xC9 + "/.prometheus/kernels"), "cache at ~/.prometheus/kernels"),
-    @("cache at C:\Users\Jos?\.prometheus\kernels", "cache at ~\.prometheus\kernels"),
+    @(("cache at C:\Users\Jos" + [char]0xE9 + "\.inferzero\kernels"), "cache at ~\.inferzero\kernels"),
+    @(("cache at c:/users/JOS" + [char]0xC9 + "/.inferzero/kernels"), "cache at ~/.inferzero/kernels"),
+    @("cache at C:\Users\Jos?\.inferzero\kernels", "cache at ~\.inferzero\kernels"),
     @("built in C:\Users\JOS~1\AppData\Local\Temp\b1.tmp", "built in <temp>\b1.tmp"),
-    @(("runz at C:\Users\Jos" + [char]0xE9 + "\OneDrive - Contoso\prometheus\bin\runz.exe"), "runz at <prometheus>\bin\runz.exe"),
+    @(("runz at C:\Users\Jos" + [char]0xE9 + "\OneDrive - Contoso\inferzero\bin\runz.exe"), "runz at <inferzero>\bin\runz.exe"),
     @("expert file E:\other\Flash-Next-IQ3_S.gguf.experts, model D:\llm\qwen\Qwen3.5-4B-UD-Q4_K_XL.gguf", "expert file <path> <model dir>\Qwen3.5-4B-UD-Q4_K_XL.gguf"),
     @("a copy F:\backup\Qwen3.5-4B-UD-Q4_K_XL.gguf", "a copy <path>\Qwen3.5-4B-UD-Q4_K_XL.gguf"),
     @(("Jos" + [char]0xE9 + " on DESKTOP-AB1 (desktop-ab1.corp.example), \\fileserver\share\x"), "<user> on <host> (<host>), <path>"),
@@ -308,7 +308,7 @@ if ($SelfTest) {
   }
   # (resume: a file stopped in its second model's step E keeps A and S of the first model and A of the second; not P
   #  (exit code), not the E it stopped in; another release's file or a finished one is not resumed)
-  $kf = @("# prometheus contributor kit, 2026-12-03 08:00", "release: 2026.12.03.01, commit abc1234", "step limit: 600 s", "",
+  $kf = @("# inferzero contributor kit, 2026-12-03 08:00", "release: 2026.12.03.01, commit abc1234", "step limit: 600 s", "",
           "# model: a.gguf (2.5 GB)", "", "## A. kernels (ARC_GEMM_PLAN=1)", "model words: dense h8", "", "## P. proof: the golden",
           "logits base: not made (exit code 1)", "(exit code 1)", "", "## S. spill scan (runz; 8 sets)", "set defaults : 61 kernel forms",
           "", "# model: b.gguf (15.1 GB)", "", "## A. kernels (ARC_GEMM_PLAN=1)", "loaded: 64 layers", "",
@@ -322,7 +322,7 @@ if ($SelfTest) {
   if (-not $okr) { $bad++ }
   Write-Host "$(if ($okr) { 'ok   ' } else { 'WRONG' }) resume: kept $(@($rk.done.Keys) -join ', ')"
   # (the card's thread at the end: by the name for the B-series, by the PCI id for the rest)
-  $pf = 'prometheus: kernels compiled by OpenCL platform "Intel(R) OpenCL Graphics{0}" ({1}, driver 1, PCI id 0x{2}); platforms: x'
+  $pf = 'inferzero: kernels compiled by OpenCL platform "Intel(R) OpenCL Graphics{0}" ({1}, driver 1, PCI id 0x{2}); platforms: x'
   foreach ($c in @(@(" (integrated)", "Intel(R) Arc(TM) Graphics", "7d55", "#129"), @("", "Intel(R) Arc(TM) Pro B60 Graphics", "e211", "#121"),
                    @("", "Intel(R) Arc(TM) Pro B70 Graphics", "e223", "#122"), @("", "Intel(R) Arc(TM) B580 Graphics", "e20b", "#123"),
                    @("", "Intel(R) Arc(TM) Pro B50 Graphics", "e212", "#124"), @("", "Intel(R) Arc(TM) A770 Graphics", "56a0", "#125"),
@@ -354,12 +354,12 @@ if ($busy.Count) {
   exit 2
 }
 $outGiven = [bool]$Out
-if (-not $Out) { $Out = Join-Path (Get-Location) ("prometheus-kit-" + $(if ($Shared) { "shared-" } else { "" }) + (Get-Date -Format "yyyyMMdd-HHmm") + ".txt") }
+if (-not $Out) { $Out = Join-Path (Get-Location) ("inferzero-kit-" + $(if ($Shared) { "shared-" } else { "" }) + (Get-Date -Format "yyyyMMdd-HHmm") + ".txt") }
 # (the file and the models as full paths from where the kit was started: the runs start in the package folder, below,
 #  and .NET's file calls do not follow PowerShell's location)
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 $Model = @($Model | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-kit-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("inferzero-kit-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $sb = New-Object System.Text.StringBuilder
 $temps = @($env:TEMP, $env:TMP, [IO.Path]::GetTempPath()) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') } | Sort-Object -Unique
@@ -390,7 +390,7 @@ $relLine = Hide-Names "release: $rel$(if ($commit) { ", commit $commit" })" $hid
 $resume = $null
 if (-not $NoResume) {
   $cands = @(if ($outGiven) { if (Test-Path -LiteralPath $Out) { Get-Item -LiteralPath $Out } }
-             else { Get-ChildItem -LiteralPath (Get-Location).Path -Filter "prometheus-kit-*.txt" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 })
+             else { Get-ChildItem -LiteralPath (Get-Location).Path -Filter "inferzero-kit-*.txt" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 })
   # (and the same card and layer: a -Device 1 or -Shared run's file is not this run's)
   $devLine = "device: $(if ($Device) { "ZE_AFFINITY_MASK=$Device" } else { 'the default' })"
   $shLine = "shared GEMM layer: $(if ($Shared) { 'on' } else { 'off' })"
@@ -439,7 +439,7 @@ function Test-KitStep([string]$m, [string]$letter, [string]$key, [int]$runs = 1)
 
 # the defaults: the shell's switches cleared for the runs, put back at the end
 $saved = @{}
-foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|PROMETHEUS_)" -and $_.Name -ne "ARC_DATA_DIR" })) {
+foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -match "^(ARC_|INFERZERO_)" -and $_.Name -ne "ARC_DATA_DIR" })) {
   $saved[$v.Name] = $v.Value
   Remove-Item "Env:$($v.Name)"
 }
@@ -457,7 +457,7 @@ if ($Shared) { $env:ARC_GEMM_SHARED = "1" }  # (-Shared: every run on the shared
 function Invoke-Proof([string]$m) {
   Add-Line ""
   Add-Line "## P. proof: the golden prompts' logits (tests\gemm_golden.ps1's base and short) and gemm_check --quick"
-  # (the ARC_* / PROMETHEUS_* switches are cleared for every run, as golden clears them; the driver's own variables
+  # (the ARC_* / INFERZERO_* switches are cleared for every run, as golden clears them; the driver's own variables
   #  stay as set, so their names head the proof: a hash unlike the reference may come from one of them)
   if ($rtVars.Count) { Add-Line "(driver variables set, not cleared: $($rtVars -join ' '); a hash unlike golden's may come from them)" }
   $prompt = Join-Path $root "tests\gemm_golden_prompt.txt"
@@ -649,7 +649,7 @@ function Invoke-SpillScan([string]$m, [string]$aOut) {
       if ($s -eq "defaults" -or $x.Groups[1].Value -notlike "not reached*") { Add-Line "  $($x.Groups[1].Value)" }
     }
     # (a dry set's read of what no kernel wrote: its forms may not be a real run's, said under the set)
-    foreach ($x in [regex]::Matches($o, '(?m)prometheus: (--spill-dry: a .*?)\r?$')) { Add-Line "  $($x.Groups[1].Value)" }
+    foreach ($x in [regex]::Matches($o, '(?m)inferzero: (--spill-dry: a .*?)\r?$')) { Add-Line "  $($x.Groups[1].Value)" }
     foreach ($f in [regex]::Matches($o, '(?m)^spill-scan: (\S+) \| spill (\d+) \| private (\d+) \| \w+ \| (.*?)\r?$')) {
       $key = $f.Groups[1].Value + "|" + $f.Groups[4].Value.Trim()
       if (-not $forms.ContainsKey($key)) { $forms[$key] = @{ kernel = $f.Groups[1].Value; opts = $f.Groups[4].Value.Trim(); spill = [int]$f.Groups[2].Value; priv = [int]$f.Groups[3].Value; sets = @() } }
@@ -711,7 +711,7 @@ try {
     Add-Line ""
     Add-Line "# resumed $(Get-Date -Format 'yyyy-MM-dd HH:mm'): the steps above kept (this release's run that did not finish); the others run below$(if ($Only.Count) { ", only steps $($Only -join ' ')" })"
   } else {
-  Add-Line "# prometheus contributor kit, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+  Add-Line "# inferzero contributor kit, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
   Add-Line "release: $rel$(if ($commit) { ", commit $commit" })"
   Add-Line "OS: Windows $([Environment]::OSVersion.Version)"
   try {
@@ -744,7 +744,7 @@ try {
     if ($runA -or $needA) {
       if (-not $runA) { Write-Host "  (step A runs too: step S reads its lines)" }
       $ta = Get-Date
-      Invoke-Step $aKey $m @("--bench-pp", "512", "--n", "16") @{ ARC_GEMM_PLAN = "1" } "(gemm-plan|gemm-layer|^prometheus:|^loaded:|^model words:)"
+      Invoke-Step $aKey $m @("--bench-pp", "512", "--n", "16") @{ ARC_GEMM_PLAN = "1" } "(gemm-plan|gemm-layer|^inferzero:|^loaded:|^model words:)"
       $aOut = $script:StepOut
       $script:runSec[$m] = [math]::Max(5, ((Get-Date) - $ta).TotalSeconds)
       # (-Shared: the layer's record of step A, one line a kernel form with its route and spill bytes; counted here, the

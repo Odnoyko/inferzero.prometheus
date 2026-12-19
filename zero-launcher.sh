@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# prometheus on Linux: checks the system, lists the catalog's models (downloaded or not), downloads one into the Hugging
+# inferzero on Linux: checks the system, lists the catalog's models (downloaded or not), downloads one into the Hugging
 # Face cache with curl, starts bin/serverz and opens the web UI. Bash and the system's tools only (curl, sha256sum):
-# no Python, as the rest of prometheus. The Windows launcher is zero-launcher.cmd.
+# no Python, as the rest of inferzero. The Windows launcher is zero-launcher.cmd.
 #   ./zero-launcher.sh                    the menu
 #   ./zero-launcher.sh --check            what the system has and lacks (GPU runtime, device access, CPU, RAM)
 #   ./zero-launcher.sh --list             the catalog, with what is downloaded
@@ -21,10 +21,10 @@
 # --think-budget N (8192; -1 no limit), --session-cache-gb N (8; 0 off),
 # --chunk N (default: the server's), --no-auto (not scripts/best-setups.tsv's best measured settings for this PC),
 # --no-browser, --no-webui (API only, no web UI: /v1/*, /health, /props; for use from other machines behind a reverse
-# proxy (TLS, a key), see USAGE.md; the browser is not opened), --yes (no questions), --log-dir D (the server's log folder, default ~/.prometheus/logs; also ARC_LOG_DIR), --logs (the log's
+# proxy (TLS, a key), see USAGE.md; the browser is not opened), --yes (no questions), --log-dir D (the server's log folder, default ~/.inferzero/logs; also ARC_LOG_DIR), --logs (the log's
 # last lines), --model-dirs / --add-model-dir D / --remove-model-dir D (folders searched for .gguf models),
-# --service-name NAME (prometheus), --replace-service, --opt ID[=VALUE] / --no-opt ID / --default-opt ID
-# (comma lists too; ~/.prometheus/options.json, the same as zero-server's on Windows; --no-saved-options: only the
+# --service-name NAME (inferzero), --replace-service, --opt ID[=VALUE] / --no-opt ID / --default-opt ID
+# (comma lists too; ~/.inferzero/options.json, the same as zero-server's on Windows; --no-saved-options: only the
 # ones given, nothing saved); anything after `--` goes to
 # serverz as it is (e.g. -- --slots 2; not --port / --host, which the launcher must know); ./bin/serverz --help all lists
 # the server's options.
@@ -160,7 +160,7 @@ hf_token() {
 }
 # hf_head REPO REV FILE: the headers of the file's first answer (not followed), lower-cased names
 hf_head() {
-  local tok a=(-sS -I --max-time 60 --noproxy '' -A 'prometheus-launcher')
+  local tok a=(-sS -I --max-time 60 --noproxy '' -A 'inferzero-launcher')
   tok=$(hf_token)
   [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
   curl "${a[@]}" "https://huggingface.co/$1/resolve/$2/$3" 2>/dev/null | tr -d '\r' | sed 's/^\([^:]*\):/\L\1:/'
@@ -233,7 +233,7 @@ hf_get() {
       for try in 1 2 3 4 5 6; do
         have=0; [ -f "$part" ] && have=$(stat -c %s "$part")
         [ "$have" -ge "$size" ] && break
-        a=(-L --fail --speed-limit 1 --speed-time 120 --progress-bar -A 'prometheus-launcher' -o "$part")
+        a=(-L --fail --speed-limit 1 --speed-time 120 --progress-bar -A 'inferzero-launcher' -o "$part")
         [ "$have" -gt 0 ] && a+=(-C "$have")
         [[ "${ARC_HF_RATE:-}" =~ ^[0-9]+[KkMmGg]?$ ]] && a+=(--limit-rate "$ARC_HF_RATE")
         [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
@@ -310,7 +310,7 @@ port_busy() {  # HOST PORT: something already answers there (another server woul
 # same output or KL ...) and the choices in options.json, the same file zero-server.ps1 keeps on Windows
 # ({"copy_draft": "on", "xcpu": "off", "budget": "12"}; an option not in it keeps the engine's default). An env option
 # goes into the server's environment, a flag onto its command line; --install-service writes both into the unit
-STATE_DIR=${ARC_DATA_DIR:-$HOME/.prometheus}
+STATE_DIR=${ARC_DATA_DIR:-$HOME/.inferzero}
 # (the server's log: <logs folder>/server.log, earlier runs next to it (src/server_log.h); --log-dir or ARC_LOG_DIR)
 LOG_DIR=${ARC_LOG_DIR:-}
 logs_dir() { printf '%s' "${LOG_DIR:-$STATE_DIR/logs}"; }
@@ -884,8 +884,8 @@ tui_draw() {
   # (the rule, the model's fields and every row without a subshell: #81 again, d-dorok on f4cd5f7)
   if [ "${TUI_SEP_W:-}" != "$W" ]; then printf -v TUI_SEP '%*s' $((W - 2)) ''; TUI_SEP=" ${TUI_SEP// /-}"; TUI_SEP_W=$W; fi
   local sep=$TUI_SEP gb=${TUI_GB[$k]-$(m_field "$k" 3)}
-  tui_cut_v "${TUI_NAME[$k]}" $((W - 23))
-  lines+=(" prometheus  $TUI_CUT  ~$gb GB")
+  tui_cut_v "${TUI_NAME[$k]}" $((W - 22))
+  lines+=(" inferzero  $TUI_CUT  ~$gb GB")
   lines+=("$sep")
   # (at most the terminal's height: the fixed lines around the lists, then as many list rows as fit; a longer options
   #  list scrolls, its window following the focus. A 24-row terminal scrolled with every option shown, and the redraw
@@ -989,7 +989,7 @@ tui_toggle() {  # the focused item: Space
 }
 tui_help() {
   printf '\033[H\033[J'
-  say " prometheus: keys"; say ""
+  say " inferzero: keys"; say ""
   say "   up / down     move in the list that has the > mark"
   say "   tab           switch between the models and the selected model's options"
   say "   1-9           choose a model by its number"
@@ -1263,10 +1263,10 @@ install_service() {
   d=$(dirname "$unit")
   mkdir -p "$d" || return 1
   { [ -e "$unit" ] || [ -L "$unit" ]; } && existed=1
-  tmp=$(mktemp "$d/.prometheus-XXXXXX") || return 1
+  tmp=$(mktemp "$d/.inferzero-XXXXXX") || return 1
   # (KillMode=control-group, the default: the server's children (terminal tool, MCP servers) end with it;
   #  WorkingDirectory: the package, where the server finds its kernels and web UI)
-  printf '[Unit]\nDescription=prometheus server\nAfter=network.target\n\n[Service]\nWorkingDirectory=%s\n%sExecStart=%s\nRestart=on-failure\nRestartSec=5\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n' \
+  printf '[Unit]\nDescription=inferzero server\nAfter=network.target\n\n[Service]\nWorkingDirectory=%s\n%sExecStart=%s\nRestart=on-failure\nRestartSec=5\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n' \
     "$(sq "$ROOT")" "$env_lines" "${exec_line% }" > "$tmp"
   if [ "$REPLACE_SERVICE" = 1 ]; then
     mv -fT "$tmp" "$unit" || { rm -f "$tmp"; return 1; }  # (replaces a symlink itself, never writes through it)
@@ -1362,7 +1362,7 @@ list_models() {
 menu() {
   local ram i=0 e mark fit s keys=()
   ram=$(ram_gb)
-  say "prometheus: models (* downloaded)"; say ""
+  say "inferzero: models (* downloaded)"; say ""
   for e in "${CATALOG[@]}"; do
     IFS='|' read -r -a _f <<< "$e"; i=$((i + 1)); keys+=("${_f[0]}")
     mark=" "; model_path "${_f[0]}" >/dev/null && mark="*"
@@ -1381,7 +1381,7 @@ menu() {
   start_key "${keys[$((s - 1))]}"
 }
 
-# the folders searched for models besides the Hugging Face cache: ~/.prometheus/model-dirs.txt, one a line, '#'
+# the folders searched for models besides the Hugging Face cache: ~/.inferzero/model-dirs.txt, one a line, '#'
 # comments (serverz reads it, tools/server_catalog.h); --add-model-dir D / --remove-model-dir D change it (#81)
 model_dirs() {  # ADD REMOVE
   local f="$STATE_DIR/model-dirs.txt" add=$1 rm=$2 d tmp
@@ -1453,7 +1453,7 @@ usage() { sed -n '2,30p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
 main() {
   local mode="" arg_model="" arg_dl="" md_add="" md_rm=""
-  PORT=8090; HOST=""; GPUS=0; NO_BROWSER=0; API_ONLY=0; YES=0; MTP=0; INSTALL_SERVICE=0; SERVICE_NAME=prometheus
+  PORT=8090; HOST=""; GPUS=0; NO_BROWSER=0; API_ONLY=0; YES=0; MTP=0; INSTALL_SERVICE=0; SERVICE_NAME=inferzero
   THINK=8192; SESS_GB=8; CHUNK=""; CTX=""; NO_AUTO=0  # (as zero-server's defaults on Windows: the launcher spec A2 / A3, 2026-11-22)
   REPLACE_SERVICE=0; EXTRA=(); DSPARK=auto; DSPARK_FILE=""; BUDGET=""; GPU_ORDER=""; MAIN_GPU=""; GPU_LIST=""
   local opt_args=() a no_saved=0

@@ -1,11 +1,11 @@
-# Summarizes bench\run_bench.ps1 results (JSON lines) into markdown tables comparing prometheus with llama.cpp.
+# Summarizes bench\run_bench.ps1 results (JSON lines) into markdown tables comparing inferzero with llama.cpp.
 #   powershell -File bench\report.ps1 bench\results\results.jsonl [more.jsonl ...]
 # (The PowerShell port of the former bench\report.py, 2026-11-15: no Python anywhere a user runs.)
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Paths)
 $ErrorActionPreference = "Stop"
-$engines = @("prometheus", "vulkan", "sycl")
-# (rows recorded before the rename, 2026-11-10, name the engine "arcinferzero": read as "prometheus")
-$oldEngine = @{ "arcinferzero" = "prometheus"; "arcinferzero-npu" = "prometheus-npu" }
+$engines = @("inferzero", "vulkan", "sycl")
+# (rows recorded before the rename, 2026-11-10, name the engine "arcinferzero": read as "inferzero")
+$oldEngine = @{ "arcinferzero" = "inferzero"; "arcinferzero-npu" = "inferzero-npu" }
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $dash = [string][char]0x2013; $times = [string][char]0xD7  # (as code points: Windows PowerShell reads a script without a BOM as ANSI)
 
@@ -40,18 +40,18 @@ foreach ($r in $rows) { if (-not $models.Contains($r.model)) { [void]$models.Add
 
 $out = New-Object System.Collections.Generic.List[string]
 $out.Add("## Throughput (tokens/s, higher is better)`n")
-$out.Add("| Model | Test | prometheus | llama.cpp Vulkan | llama.cpp SYCL | vs Vulkan | vs SYCL |")
+$out.Add("| Model | Test | inferzero | llama.cpp Vulkan | llama.cpp SYCL | vs Vulkan | vs SYCL |")
 $out.Add("|---|---|---:|---:|---:|---:|---:|")
 foreach ($m in $models) {
   foreach ($t in "pp512", "pp2048", "tg64") {
     $v = @{}; foreach ($e in $engines) { $v[$e] = Best $m $e $t "tps" }
     if (@($engines | Where-Object { $null -ne $v[$_] }).Count -eq 0) { continue }
-    $out.Add("| $m | $t | $(Fmt $v.prometheus) | $(Fmt $v.vulkan) | $(Fmt $v.sycl) | " +
-      "$(Ratio $v.prometheus $v.vulkan) | $(Ratio $v.prometheus $v.sycl) |")
+    $out.Add("| $m | $t | $(Fmt $v.inferzero) | $(Fmt $v.vulkan) | $(Fmt $v.sycl) | " +
+      "$(Ratio $v.inferzero $v.vulkan) | $(Ratio $v.inferzero $v.sycl) |")
   }
 }
 $out.Add("`n## Time to first token on real code prompts (seconds, lower is better)`n")
-$out.Add("| Model | Prompt | Tokens | prometheus | llama.cpp Vulkan | llama.cpp SYCL | speed-up vs Vulkan | vs SYCL | " +
+$out.Add("| Model | Prompt | Tokens | inferzero | llama.cpp Vulkan | llama.cpp SYCL | speed-up vs Vulkan | vs SYCL | " +
   "gen t/s at that context (arc / Vulkan / SYCL) |")
 $out.Add("|---|---|---:|---:|---:|---:|---:|---:|---|")
 foreach ($m in $models) {
@@ -62,18 +62,18 @@ foreach ($m in $models) {
     foreach ($e in $engines) { $v[$e] = Best $m $e "ttft" "ttft_s" $p $false; $g[$e] = Best $m $e "ttft" "tg_tps" $p }
     $first = @($rows | Where-Object { $_.model -eq $m -and (Get-Val $_ "prompt") -eq $p })[0]
     $n = if ($first) { Get-Val $first "n_prompt" } else { "" }
-    $out.Add("| $m | $p | $n | $(Fmt $v.prometheus) | $(Fmt $v.vulkan) | $(Fmt $v.sycl) | " +
-      "$(Ratio $v.vulkan $v.prometheus) | $(Ratio $v.sycl $v.prometheus) | " +
-      "$(Fmt $g.prometheus 2) / $(Fmt $g.vulkan 2) / $(Fmt $g.sycl 2) |")
+    $out.Add("| $m | $p | $n | $(Fmt $v.inferzero) | $(Fmt $v.vulkan) | $(Fmt $v.sycl) | " +
+      "$(Ratio $v.vulkan $v.inferzero) | $(Ratio $v.sycl $v.inferzero) | " +
+      "$(Fmt $g.inferzero 2) / $(Fmt $g.vulkan 2) / $(Fmt $g.sycl 2) |")
   }
 }
 $out.Add("`n## Perplexity (ctx 512, lower is better)`n")
-$out.Add("| Model | prometheus | llama.cpp Vulkan | llama.cpp SYCL |")
+$out.Add("| Model | inferzero | llama.cpp Vulkan | llama.cpp SYCL |")
 $out.Add("|---|---:|---:|---:|")
 foreach ($m in $models) {
   $v = @{}; foreach ($e in $engines) { $v[$e] = Best $m $e "ppl" "ppl" $null $false }
   if (@($engines | Where-Object { $null -ne $v[$_] }).Count -eq 0) { continue }
-  $out.Add("| $m | $(Fmt $v.prometheus 4) | $(Fmt $v.vulkan 4) | $(Fmt $v.sycl 4) |")
+  $out.Add("| $m | $(Fmt $v.inferzero 4) | $(Fmt $v.vulkan 4) | $(Fmt $v.sycl 4) |")
 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $out -join "`n"

@@ -17,7 +17,7 @@
 #   --tokens N                   the picture's tokens at most (default: the projector's own; 300 with --sim)
 #   --steps N                    the answer's steps (default 32)
 #   --sim                        every shard on one GPU (ARC_TP_SIM=1): correctness only, the times mean nothing
-#   --out FILE                   the file to write (default prometheus-vision-split-<date>.txt)
+#   --out FILE                   the file to write (default inferzero-vision-split-<date>.txt)
 #   --step-limit S               a run still going after S seconds is stopped as a hang (default 600); a hang or
 #                                a lost GPU ends the series
 set -u
@@ -53,8 +53,8 @@ for n in ${GPUS//,/ }; do case "$n" in [2-9]) SPLITS+=("$n") ;; esac; done
 if [ ${#SPLITS[@]} -eq 0 ]; then echo "vision_split: --gpus takes 2..9, e.g. 2 or 2,3,4" >&2; exit 1; fi
 # (every shard on one GPU: a small picture keeps the memory in bounds)
 if [ "$SIM" = 1 ] && [ "$TOKENS" -le 0 ]; then TOKENS=300; fi
-[ -n "$OUT" ] || OUT="$PWD/prometheus-vision-split-$(date +%Y-%m-%d-%H%M).txt"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/prometheus-vision-split-XXXXXX")
+[ -n "$OUT" ] || OUT="$PWD/inferzero-vision-split-$(date +%Y-%m-%d-%H%M).txt"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/inferzero-vision-split-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 # (a copy of the picture: vision_testz writes its rows and ids next to it, so they stay out of your folder)
 PIC="$WORK/picture.${IMAGE##*.}"
@@ -64,7 +64,7 @@ say() { printf '%s\n' "$1"; printf '%s\n' "$1" >> "$OUT"; }
 
 VER="a build from source"
 [ -f "$ROOT/bin/PREBUILT.txt" ] && VER=$(head -1 "$ROOT/bin/PREBUILT.txt")
-say "prometheus vision_split: $VER"
+say "inferzero vision_split: $VER"
 extra=""
 [ "$TOKENS" -gt 0 ] && extra=", at most $TOKENS picture tokens"
 [ "$SIM" = 1 ] && extra="$extra, ARC_TP_SIM=1 (times mean nothing)"

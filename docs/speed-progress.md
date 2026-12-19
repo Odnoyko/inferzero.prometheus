@@ -1,6 +1,6 @@
-# prometheus speed progress
+# inferzero speed progress
 
-One file that tracks the speed of prometheus (named arcinferzero until 2026-11-10) over time, first on the same laptop
+One file that tracks the speed of inferzero (named arcinferzero until 2026-11-10) over time, first on the same laptop
 (Core Ultra 5 125H, Arc Xe-LPG 112 EU, no XMX, DP4a, ~75 GB/s, 32 GB LPDDR5x-6400, Windows 11), and since November
 also on users' discrete Arc cards and other Intel GPUs (each number names its card). The newest measurements come first; each dated section keeps
 what was measured then; where a later change overturned a statement, a **Later:** note says so. Add a new dated

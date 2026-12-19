@@ -5814,8 +5814,8 @@ That property is what every speed change is held to:
   | casteng, Ubuntu 26.04, ISTA-DASLab GSQ-RCO IQ3_S ([results](https://github.com/rizagp/inferzero/issues/117#issuecomment-7318784258)) | 312.9 / 11.84 | 417.4 / 23.36 | **868.0 / 23.62** (2.8x / 2.0x; llama.cpp ~20 tg there) |
 
   - The expert GEMM's first prompt pass is slow in both runs (run 0 263.1 and 361.8 tok/s against 835.6 and 868.0):
-    its kernels compile on first use. They are kept in the kernel cache (`%USERPROFILE%\.prometheus\kernels`,
-    `~/.prometheus/kernels`), so a later start loads them instead of compiling; that a later start's first pass is
+    its kernels compile on first use. They are kept in the kernel cache (`%USERPROFILE%\.inferzero\kernels`,
+    `~/.inferzero/kernels`), so a later start loads them instead of compiling; that a later start's first pass is
     fast is not measured yet (asked on #117).
   - Spills, lact-lab's logs: with the defaults before, 4 forms of `moe_gateup_q` and one of `moe_rg` spill (416-1,600
     bytes); with the six on, none of the expert kernels do. The 3 forms of the dense `gemm` (QTYPE 102 / 103, 736-1,920

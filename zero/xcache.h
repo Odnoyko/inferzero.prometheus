@@ -1,4 +1,4 @@
-// prometheus: the routed experts stay on the SSD (expert_store.h); the GPU keeps an LRU cache of them.
+// inferzero: the routed experts stay on the SSD (expert_store.h); the GPU keeps an LRU cache of them.
 //
 // Each MoE layer has a table xaddr[NE] (host USM, read by the expert kernels built with -DXCACHE): the address of
 // every routed expert's record in the cache. After a layer's routing the engine reads the chosen expert ids and calls
@@ -487,7 +487,7 @@ struct XCache {
     const uint64_t lo = (uint64_t)base, hi = lo + bytes;
     for (size_t i = 0; i < (size_t)(NL + 1) * NE; ++i)
       if (xaddr[i] >= lo && xaddr[i] < hi) xaddr[i] = (uint64_t)big->addr[0];
-    LOG_ERR("prometheus: the GPU ran out of memory (other programs use the shared GPU memory too): expert "
+    LOG_ERR("inferzero: the GPU ran out of memory (other programs use the shared GPU memory too): expert "
                     "cache reduced by %.2f GiB to %.2f GiB\n", bytes / 1073741824.0, cache_bytes / 1073741824.0);
     return true;
   }
@@ -564,7 +564,7 @@ struct XCache {
       const double GiB = 1073741824.0;
       uint64_t pad = 0;
       for (int l = 0; l < NL; ++l) if (lrec[l]) pad += (G.rec[G.pool_of[l]] - lrec[l]) * nloc();
-      zlog::eprintf("prometheus: %zu expert record sizes in %zu pools (records", xpools::sizes(lrec).size(), G.rec.size());
+      zlog::eprintf("inferzero: %zu expert record sizes in %zu pools (records", xpools::sizes(lrec).size(), G.rec.size());
       for (size_t p = 0; p < G.rec.size(); ++p) zlog::eprintf(" %.2f MB x %d layers", G.rec[p] / 1e6, G.layers[p]);
       zlog::eprintf("), padding %.2f GiB of %.2f GiB experts\n", pad / GiB, all_bytes() / GiB);
     }
@@ -575,7 +575,7 @@ struct XCache {
       const int per = (int)std::max<uint64_t>(1, (1ull << 30) / P.rec);
       for (int s0 = 0; s0 < P.n; s0 += per) {
         const int k = std::min(per, P.n - s0);
-        // (+64 KB: the expert kernels' block reads run a little past the end of an expert's last row, as prometheus's
+        // (+64 KB: the expert kernels' block reads run a little past the end of an expert's last row, as inferzero's
         // upload_padded allows with 256 bytes; a record that is an exact multiple of 4 KB (35B: 1409024 bytes) has no
         // padding, so the last slot of a piece read past the allocation: "device lost" now and then)
         char* b = (char*)zrt::device_alloc((size_t)k * P.rec + 65536);
@@ -672,7 +672,7 @@ struct XCache {
       if (!in[t]) P.prev[t] = P.next[t] = -1, push_back(P, t), ++back;
     if ((back || broken) && !relink_said_) {
       relink_said_ = true;
-      zlog::eprintf("prometheus: expert cache: %d slots were out of the list (%s; unlink of a slot not in it %d times); put back "
+      zlog::eprintf("inferzero: expert cache: %d slots were out of the list (%s; unlink of a slot not in it %d times); put back "
                     "(issue #134, please report this line)\n", back, broken ? "the list broken" : "the list whole",
                     unlink_out_.load());
     }
@@ -780,7 +780,7 @@ struct XCache {
         //  holds only what the cache drops; the load prints that it is ignored)
         const bool fill_tier = comp() ? false : fill_env >= 0 ? fill_env == 1 : st.ram_capacity() >= share;
         if (comp() && fill_env == 1 && b0 == 0)
-          zlog::eprintf("prometheus: ARC_XRAM_FILL=1 ignored unless ARC_XTIER_COMP=0: the RAM tier holds only the experts "
+          zlog::eprintf("inferzero: ARC_XRAM_FILL=1 ignored unless ARC_XTIER_COMP=0: the RAM tier holds only the experts "
                         "the GPU's cache drops\n");
         st.read(reqs, 0, false, fill_tier);
         for (size_t j = b0; j < std::min(order.size(), b0 + S); ++j) {
@@ -875,7 +875,7 @@ struct XCache {
     for (size_t i = got.size(); i-- > 0;) tier_publish(got[i].first / NE, got[i].first % NE, got[i].second);
     loadp::step(what, all, all);
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    zlog::eprintf("prometheus: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
+    zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
                   "does not hold%s (ARC_XTIER_FILL=1)\n", F.bytes / 1e9, s, got.size(), keys.size(),
                   F.no_room   ? "; stopped to leave the system's RAM free"
                   : F.refused ? "; stopped because no more pinned memory could be allocated"

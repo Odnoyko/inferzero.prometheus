@@ -1,7 +1,7 @@
 // A part of class Engine (zero/engine.h), included inside the class body at the place it was cut from (the
 // class is the same text), not a header of its own: expert streaming (mixture-of-experts weights read from the SSD into an expert cache).
 
-  // ---------------------------------------------------------------- prometheus expert streaming
+  // ---------------------------------------------------------------- inferzero expert streaming
   // The RAM tier's room on Windows (PR #100, 2026-11-28): zero/xram_plan.h's pure functions (tested on the host,
   // tests/test_xram_plan.cpp), fed what this engine knows it maps outside the tiers: every GPU's expert staging (made by
   // each GPU's xc_->init, so N times this one's on a split, whichever GPUs have made theirs yet) and a split's sum
@@ -63,7 +63,7 @@
     //  gemm::GpuDefaults::xdeep_off_ink; ARC_XDEEP_MIN still sets the threshold)
     if (hp.inkling && gemm_defaults().xdeep_off_ink) xc_->deep_min = INT_MAX;
     if (xc_->st.built)
-      zlog::eprintf("prometheus: expert file written in %.1f s\n", xc_->st.build_ms / 1000);
+      zlog::eprintf("inferzero: expert file written in %.1f s\n", xc_->st.build_ms / 1000);
     // (--expert-ram-gb when given, else ARC_XRAM_GB, else automatic: the option wins since 2026-11-22, as --npu and
     //  --precise do over their variables; the variable overrode it before, the repair list A3)
     const double ram_gb = opt.expert_ram_gb >= 0 ? opt.expert_ram_gb : getenv("ARC_XRAM_GB") ? atof(getenv("ARC_XRAM_GB")) : -1.0;
@@ -77,7 +77,7 @@
       //  copies of experts it already holds only take RAM from it. A test build that let the laptop's 125H take
       //  ARC_XRAM_GB=64 (14.7 GiB pinned beside 17.4 GiB of GPU buffers on 32 GB) hung the GPU in moe_quant)
       if (!tp_on() || opt.tp_rank == 0)  // (a split model: GPU 0 says it for all)
-        zlog::eprintf("prometheus: --expert-ram-gb / ARC_XRAM_GB ignored: an integrated GPU's memory is the RAM already\n");
+        zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB ignored: an integrated GPU's memory is the RAM already\n");
     } else if (ram_gb > 0) {
       ram = (uint64_t)(ram_gb * 1073741824.0);
       // (a size the user set, more than the RAM free at load less 2 GiB: capped to it, with a line, 2026-12-08.
@@ -92,7 +92,7 @@
         const uint64_t cap = (avail > floor ? avail - floor : 0) / N;
         if (avail > 0 && ram > cap) {
           if ((!tp_on() || opt.tp_rank == 0) && (opt.pp_size <= 1 || opt.pp_begin <= 0))
-            zlog::eprintf("prometheus: --expert-ram-gb / ARC_XRAM_GB %.1f GiB%s asked, %.1f GiB used: the RAM free at "
+            zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB %.1f GiB%s asked, %.1f GiB used: the RAM free at "
                           "load (%.1f GiB) less 2 GiB for the system; close programs to free RAM for the asked size "
                           "(#133)\n",
                           ram_gb, N > 1 ? " a GPU" : "", cap / 1073741824.0, avail / 1073741824.0);
@@ -210,7 +210,7 @@
           //  GPU runs and 48 hangs, the room's edge. The user: the tier as big as possible, safely. Below the room the
           //  hand-set size is used as before)
           if (say)
-            zlog::eprintf("prometheus: --expert-ram-gb / ARC_XRAM_GB %.1f GiB a GPU asked, %.1f GiB used: Windows lets the "
+            zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB %.1f GiB a GPU asked, %.1f GiB used: Windows lets the "
                           "GPUs map no more (%.1f GiB, %.1f in use; #82)\n", asked, room / 1073741824.0,
                           nb / 1073741824.0, nu / 1073741824.0);
           ram = room;
@@ -223,7 +223,7 @@
         const uint64_t cap = std::min<uint64_t>(32ull << 30, (128ull << 30) / (uint64_t)N_cap);
         if (ram > cap) {
           if (say)
-            zlog::eprintf("prometheus: --expert-ram-gb / ARC_XRAM_GB %.1f GiB a GPU asked, %.1f GiB used: the cap while the "
+            zlog::eprintf("inferzero: --expert-ram-gb / ARC_XRAM_GB %.1f GiB a GPU asked, %.1f GiB used: the cap while the "
                           "GPUs' map budget is unknown (32 GiB a GPU, 128 in all)\n", asked, cap / 1073741824.0);
           ram = cap;
         }
@@ -268,12 +268,12 @@
         if (stop && !said->exchange(true)) {
           if (pp_iso)
             // (the smallest budget over the cards, the use what they all map together)
-            zlog::eprintf("prometheus: the RAM tier of GPU %d stopped at %.1f GiB: Windows lets the GPUs map %.1f GiB "
+            zlog::eprintf("inferzero: the RAM tier of GPU %d stopped at %.1f GiB: Windows lets the GPUs map %.1f GiB "
                           "of RAM, %.1f in use across all GPUs (a piece more would pass it less %.1f)\n",
                           rank, pinned->load() / 1073741824.0, nb / 1073741824.0, nu / 1073741824.0,
                           xram::guard_margin(nb) / 1073741824.0);
           else
-            zlog::eprintf("prometheus: the RAM tier%s stopped at %.1f GiB: Windows lets the GPU%s map %.1f GiB "
+            zlog::eprintf("inferzero: the RAM tier%s stopped at %.1f GiB: Windows lets the GPU%s map %.1f GiB "
                           "of RAM%s, %.1f in use (a piece more would pass it less %.1f)\n",
                           rank >= 0 ? (" of GPU " + std::to_string(rank)).c_str() : "",
                           pinned->load() / 1073741824.0, Ng > 1 ? "s" : "", nb / 1073741824.0,
@@ -293,9 +293,9 @@
                                              : xc_->st.file_bytes;
       xc_->st.set_complement(comp_env && ram < share);
       if (XCache::xhost_env() && xc_->st.complement())
-        zlog::eprintf("prometheus: warning: ARC_XHOST=1 ignored: it needs a RAM tier that holds every expert, "
+        zlog::eprintf("inferzero: warning: ARC_XHOST=1 ignored: it needs a RAM tier that holds every expert, "
                       "ARC_XRAM_GB=%d or more here, with ARC_XTIER_COMP=0 ARC_XRAM_FILL=1\n", (int)(share >> 30) + 1);
-      zlog::eprintf("prometheus: experts read from the SSD are also kept in RAM, up to %.1f GiB%s%s\n", ram / 1073741824.0,
+      zlog::eprintf("inferzero: experts read from the SSD are also kept in RAM, up to %.1f GiB%s%s\n", ram / 1073741824.0,
                     ram_note.c_str(),
                     xc_->st.complement() ? " (the experts the GPU's cache does not hold; ARC_XTIER_COMP=0: the ones read first)"
                                          : "");
@@ -335,7 +335,7 @@
       }
       if (all_fit) {
         if (say)
-          zlog::eprintf("prometheus: the RAM tier lowered from %.1f to 0.0 GiB: the GPU's cache holds all of its "
+          zlog::eprintf("inferzero: the RAM tier lowered from %.1f to 0.0 GiB: the GPU's cache holds all of its "
                         "experts\n", st.ram_cap() / GiB);
         st.set_ram(0);
         return;
@@ -363,18 +363,18 @@
       const uint64_t to = xram::grow(was, need, plat::ram_available(), (4ull << 30) + ckpt_reserve(), room);
       if (to > was) {
         st.set_ram(to);
-        zlog::eprintf("prometheus: the RAM tier raised from %.1f to %.1f GiB, towards the experts the GPU's cache does "
+        zlog::eprintf("inferzero: the RAM tier raised from %.1f to %.1f GiB, towards the experts the GPU's cache does "
                       "not hold (%.1f GiB), leaving the system at least 4 GiB\n", was / GiB, to / GiB, comp / GiB);
       }
     }
     if (tier_auto_ && st.ram_cap() > need) {
       if (say)
-        zlog::eprintf("prometheus: the RAM tier lowered from %.1f to %.1f GiB%s: the experts the GPU's cache does not hold "
+        zlog::eprintf("inferzero: the RAM tier lowered from %.1f to %.1f GiB%s: the experts the GPU's cache does not hold "
                       "(%.1f GiB) and room to pack them\n", st.ram_cap() / GiB, need / GiB, tp_on() ? " a GPU" : "",
                       comp / GiB);
       st.set_ram(need);
     } else if (st.ram_cap() < need && say) {
-      zlog::eprintf("prometheus: the RAM tier (%.1f GiB%s) is %.1f GiB short of the experts the GPU's cache does not hold "
+      zlog::eprintf("inferzero: the RAM tier (%.1f GiB%s) is %.1f GiB short of the experts the GPU's cache does not hold "
                     "(%.1f GiB) and room to pack them: the rest are read from the SSD\n", st.ram_cap() / GiB,
                     tp_on() ? " a GPU" : "", (need - st.ram_cap()) / GiB, comp / GiB);
     }
@@ -404,9 +404,9 @@
     if ((tp_on() && opt.tp_rank != 0) || (opt.pp_size > 1 && opt.pp_begin > 0)) return;
     const char* how = on ? "reads through the OS file cache" : "reads unbuffered";
     if (forced >= 0)
-      zlog::eprintf("prometheus: expert file %s (ARC_XBUF=%d)\n", how, forced);
+      zlog::eprintf("inferzero: expert file %s (ARC_XBUF=%d)\n", how, forced);
     else
-      zlog::eprintf("prometheus: expert file %.1f GiB, GPU cache + RAM tier %.1f GiB, free RAM %.1f GiB: %s (ARC_XBUF=%d: %s)\n",
+      zlog::eprintf("inferzero: expert file %.1f GiB, GPU cache + RAM tier %.1f GiB, free RAM %.1f GiB: %s (ARC_XBUF=%d: %s)\n",
                     all * (double)N / GiB, held * (double)N / GiB, free_ram / GiB, how, on ? 0 : 1, on ? "off" : "on");
   }
   // A Linux iGPU's expert cache within the RAM available when it is allocated (2026-12-07, #127). The share counts the
@@ -443,7 +443,7 @@
                now / GiB, at_load / GiB, igpu::avail_floor(ram) / GiB, gpu_bytes / GiB, least / GiB);
       throw std::runtime_error(s);
     }
-    zlog::eprintf("prometheus: expert cache %.2f -> %.2f GiB: %.2f GiB of RAM available now (%.2f at load), less %.2f GiB "
+    zlog::eprintf("inferzero: expert cache %.2f -> %.2f GiB: %.2f GiB of RAM available now (%.2f at load), less %.2f GiB "
                   "kept for the system (ARC_IGPU_RAM_CHECK=0: as planned)\n", want / GiB, room / GiB, now / GiB,
                   at_load / GiB, igpu::avail_floor(ram) / GiB);
     return room;
@@ -523,7 +523,7 @@
         want = std::min(want, room);
       }
       if (say)
-        zlog::eprintf("prometheus: memory limit %.2f GiB (GPU share %.2f - %.1f for the driver), model + buffers %.2f GiB%s\n",
+        zlog::eprintf("inferzero: memory limit %.2f GiB (GPU share %.2f - %.1f for the driver), model + buffers %.2f GiB%s\n",
                 limit / GiB, share / GiB, driver_slack() / GiB, used / GiB, wnote.c_str());
     }
     want = std::min(want, all);  // (a layer split's stage: all_bytes() counts its own layers' experts, open_experts)
@@ -557,14 +557,14 @@
       const uint64_t gpus = tp_on() ? std::max(1, opt.tp_size) : 1;
       xc_->tier_floor = (4ull << 30) + ckpt_reserve() * gpus + ((gpus - 1) << 30);
       xc_->warm();
-      zlog::eprintf("prometheus: cache filled from the SSD: %.2f GB in %.1f s\n", xc_->warm_bytes / 1e9, xc_->warm_ms / 1000);
+      zlog::eprintf("inferzero: cache filled from the SSD: %.2f GB in %.1f s\n", xc_->warm_bytes / 1e9, xc_->warm_ms / 1000);
     }
     zrt::print_memory();
     // (where the staging counts: a discrete card's in host memory, beside the cache; ARC_XSTAGE_VRAM=1 on the card's)
     const char* stage_at = zrt::integrated()  ? ""
                            : xstage_vram_env() ? " counted on the GPU (ARC_XSTAGE_VRAM=1)"
                                                : " in host memory";
-    zlog::eprintf("prometheus: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB%s, "
+    zlog::eprintf("inferzero: expert cache %.2f GiB (%.0f %% of %.2f GiB experts, %d slots), staging %.0f MiB%s, "
                   "file %s\n",
             xc_->cache_bytes / GiB, 100.0 * xc_->cache_bytes / all, all / GiB, xc_->slots(), xc_->stage_bytes / 1048576.0,
             stage_at, xc_->st.path.c_str());
@@ -643,12 +643,12 @@
         for (const char* p = f; *p; ++p) if (*p == '/' || *p == '\\') f = p + 1;
         char at[96] = "a weight's or the model loader's";  // (not made by buf())
         if (*f) snprintf(at, sizeof at, "%s:%u", f, m->site_line);
-        zlog::eprintf("prometheus: ARC_XPLACE: buffer of %.3f GiB (%s): %.0f GB/s%s\n", m->size / GiB, at, gbs,
+        zlog::eprintf("inferzero: ARC_XPLACE: buffer of %.3f GiB (%s): %.0f GB/s%s\n", m->size / GiB, at, gbs,
                       placement_slow(gbs, top) ? "  <- system memory" : "");
       }
     }
     if (slow > 0)
-      zlog::eprintf("prometheus: warning: %d of the model's %d large buffers (%.2f of %.2f GiB) are in system memory (read at "
+      zlog::eprintf("inferzero: warning: %d of the model's %d large buffers (%.2f of %.2f GiB) are in system memory (read at "
                     "%.0f GB/s, the card's own memory at %.0f): every pass reads them over PCIe and the run is slow. A "
                     "shorter --ctx (or a smaller --expert-cache-gb on a MoE model) leaves the driver room for them (#93)\n",
                     nslow, n, slow / GiB, all / GiB, slow_min, fast_min < 1e29 ? fast_min : 0.0);
@@ -680,13 +680,13 @@
     top = std::max(top, mtp_gbs);
     const char* mtp_from = mtp_ext_ ? "the MTP head's own file" : "the model file";
     if (mode >= 2 && mtp_block_ && mtp_xbuf_)
-      zlog::eprintf("prometheus: ARC_XPLACE: the MTP block (from %s): its experts in a buffer of their own (%.2f GiB): "
+      zlog::eprintf("inferzero: ARC_XPLACE: the MTP block (from %s): its experts in a buffer of their own (%.2f GiB): "
                     "%.0f GB/s%s\n", mtp_from, mtp_xbytes_ / GiB, mtp_gbs,
                     mtp_gbs > 0 && placement_slow(mtp_gbs, top) ? "  <- system memory" : "");
     else if (mode >= 2 && mtp_block_)
-      zlog::eprintf("prometheus: ARC_XPLACE: the MTP block (from %s): its experts in the pools below\n", mtp_from);
+      zlog::eprintf("inferzero: ARC_XPLACE: the MTP block (from %s): its experts in the pools below\n", mtp_from);
     if (mtp_gbs > 0 && placement_slow(mtp_gbs, top))
-      zlog::eprintf("prometheus: warning: the MTP block's experts (%.2f GiB, from %s) are in system memory (read at "
+      zlog::eprintf("inferzero: warning: the MTP block's experts (%.2f GiB, from %s) are in system memory (read at "
                     "%.0f GB/s, the card's own memory at %.0f): every draft reads them over PCIe. A shorter --ctx or a "
                     "smaller --expert-cache-gb leaves the driver room for them\n", mtp_xbytes_ / GiB, mtp_from, mtp_gbs,
                     top);
@@ -695,10 +695,10 @@
       if (placement_slow(q.gbs, top)) slow_bytes += q.bytes, slow_min = std::min(slow_min, q.gbs);
       else fast_min = std::min(fast_min, q.gbs);
       if (mode >= 2)
-        zlog::eprintf("prometheus: ARC_XPLACE: pool %zu piece %zu (%.2f GiB): %.0f GB/s\n", q.pool, q.c, q.bytes / GiB, q.gbs);
+        zlog::eprintf("inferzero: ARC_XPLACE: pool %zu piece %zu (%.2f GiB): %.0f GB/s\n", q.pool, q.c, q.bytes / GiB, q.gbs);
     }
     if (slow_bytes > 0)
-      zlog::eprintf("prometheus: warning: %.2f of the expert cache's %.2f GiB are in system memory (read at %.0f GB/s, the "
+      zlog::eprintf("inferzero: warning: %.2f of the expert cache's %.2f GiB are in system memory (read at %.0f GB/s, the "
                     "card's own memory at %.0f): their experts are read over PCIe and generation slows. A smaller cache keeps "
                     "it on the card: --expert-cache-gb %.1f (#45)\n",
                     slow_bytes / GiB, all_bytes / GiB, slow_min, fast_min < 1e29 ? fast_min : 0.0,
@@ -808,7 +808,7 @@
       static bool said = false;
       if (!said) {
         said = true;
-        zlog::eprintf("prometheus: ARC_XPREDICT=1: off for this model (%s): its prediction's stats have not passed "
+        zlog::eprintf("inferzero: ARC_XPREDICT=1: off for this model (%s): its prediction's stats have not passed "
                       "(Qwen4 / qwen4exp: 47-49 %% of the misses caught at 2.1-2.7 wasted reads a caught one); "
                       "ARC_XPREDICT=stats prints them\n", hp.arch.c_str());
       }
@@ -1059,15 +1059,15 @@
     const PlacementMemory m = placement_memory(), &m0 = place_mem0_;
     const double GiB = 1073741824.0;
     if (m.ok && m0.ok)
-      zlog::eprintf("prometheus: ARC_XPLACE=3: GPU memory %s (after the load -> now): Windows budget %.2f -> %.2f GiB, "
+      zlog::eprintf("inferzero: ARC_XPLACE=3: GPU memory %s (after the load -> now): Windows budget %.2f -> %.2f GiB, "
                     "in use %.2f -> %.2f GiB; RAM the GPU maps %.2f -> %.2f GiB; allocated by the engine %.2f -> %.2f "
                     "GiB%s\n", when, m0.budget / GiB, m.budget / GiB, m0.use / GiB, m.use / GiB, m0.mapped / GiB,
                     m.mapped / GiB, m0.engine / GiB, m.engine / GiB,
                     m.budget < m.use ? "  <- over the budget"
                     : m.budget + (1ull << 29) < m0.budget ? "  <- a lower budget" : "");
     else
-      zlog::eprintf("prometheus: ARC_XPLACE=3: GPU memory %s: no Windows budget for this GPU\n", when);
-    zlog::eprintf("prometheus: ARC_XPLACE=3: the buffers' read rates %s\n", when);
+      zlog::eprintf("inferzero: ARC_XPLACE=3: GPU memory %s: no Windows budget for this GPU\n", when);
+    zlog::eprintf("inferzero: ARC_XPLACE=3: the buffers' read rates %s\n", when);
     buffers_placement_check();
     xcache_placement_check();
   }
@@ -1409,7 +1409,7 @@
       zrt::sync();
     }
     xc_->pin(L.il, base, li.rec);
-    zlog::eprintf("prometheus: MTP head experts on the GPU: %.2f GiB (%s)\n", bytes / 1073741824.0,
+    zlog::eprintf("inferzero: MTP head experts on the GPU: %.2f GiB (%s)\n", bytes / 1073741824.0,
             ggml_type_name(li.type[0]));
   }
 

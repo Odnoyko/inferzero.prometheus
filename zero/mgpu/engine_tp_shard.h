@@ -352,10 +352,10 @@
     }
     if (want_sh_split) {
       if (tp_sh_split_)
-        zlog::eprintf("prometheus: GPU %d of %d: shared expert columns %lld-%lld of %d\n", r, N,
+        zlog::eprintf("inferzero: GPU %d of %d: shared expert columns %lld-%lld of %d\n", r, N,
                       (long long)tpf_sh_.first, (long long)tpf_sh_.second, tpg_.ffs);
       else
-        zlog::eprintf("prometheus: ARC_TP_SH_SPLIT left shared expert whole (width %d is unsupported)\n", tpg_.ffs);
+        zlog::eprintf("inferzero: ARC_TP_SH_SPLIT left shared expert whole (width %d is unsupported)\n", tpg_.ffs);
     }
     tpkv_ = tp_att_whole_ ? TpRange{0, hp.n_head_kv}
             : tp_att_kv_ ? TpRange{tp_att_idle_ ? 0 : r, tp_att_idle_ ? 1 : r + 1}
@@ -378,18 +378,18 @@
     if (!opt.dflash.empty()) {
       static std::once_flag said;
       std::call_once(said, [] {
-        zlog::eprintf("prometheus: DFlash2 drafting is not used on a split model yet (--gpus 2 or more)\n");
+        zlog::eprintf("inferzero: DFlash2 drafting is not used on a split model yet (--gpus 2 or more)\n");
       });
     }
     opt.dflash.clear();
     opt.npu = 0;  // (slots stay: batched decoding over a split model, TpEngine::forward_batch)
     if (moe)
-      zlog::eprintf("prometheus: GPU %d of %d (tensor split weights %s): %d of %d DeltaNet k-heads, %d of %d kv-heads%s, experts %lld-%lld of %d, %lld of %d vocabulary rows\n",
+      zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %d of %d DeltaNet k-heads, %d of %d kv-heads%s, experts %lld-%lld of %d, %lld of %d vocabulary rows\n",
               r, N, tp_weights_label(N).c_str(), hp.ssm_nk, tpg_.nk, hp.n_head_kv, tpg_.nkv,
               tp_att_whole_ ? " (whole on every GPU)" : tp_att_idle_ ? " (not used here: the attention runs on the first GPUs)" : tp_att_qsplit_ ? (" (q-heads " + std::to_string(tpq_.first) + "-" + std::to_string(tpq_.second - 1) + " of " + std::to_string(tpg_.nh) + ")").c_str() : "",
               (long long)tpe_.first, (long long)tpe_.second - 1, hp.n_expert, (long long)(tpv_.second - tpv_.first), tpg_.vocab);
     else
-      zlog::eprintf("prometheus: GPU %d of %d (tensor split weights %s): %d of %d DeltaNet k-heads, %d of %d kv-heads, %d of %d FFN columns, %lld of %d vocabulary rows\n",
+      zlog::eprintf("inferzero: GPU %d of %d (tensor split weights %s): %d of %d DeltaNet k-heads, %d of %d kv-heads, %d of %d FFN columns, %lld of %d vocabulary rows\n",
               r, N, tp_weights_label(N).c_str(), hp.ssm_nk, tpg_.nk, hp.n_head_kv, tpg_.nkv, hp.n_ff, tpg_.ff, (long long)(tpv_.second - tpv_.first), tpg_.vocab);
   }
   bool stream_experts_ok() const { return opt.stream_experts && !getenv("ARC_ZERO_NO_STREAM"); }

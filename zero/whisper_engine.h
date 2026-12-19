@@ -523,7 +523,7 @@ class WhisperEngine : public whisper::Backend {
     static const bool no_gemv = getenv("ARC_WH_GEMV") && atoi(getenv("ARC_WH_GEMV")) == 0;
     if (Mp >= 256 && !path_said_) {  // (E0, 2026-11-21: what the encoder's GEMMs run on, said once)
       path_said_ = true;
-      zlog::eprintf("prometheus: the speech encoder (Whisper): int8 GEMMs%s on DP4a (gemm.cl)\n", two_ ? ", two passes," : "");
+      zlog::eprintf("inferzero: the speech encoder (Whisper): int8 GEMMs%s on DP4a (gemm.cl)\n", two_ ? ", two passes," : "");
     }
     if (w.raw && rows >= 1 && rows <= 8 && !two_ && !no_gemv) {
       int N = w.N, K = w.K, M = Mp, c0 = 0, a = 0;

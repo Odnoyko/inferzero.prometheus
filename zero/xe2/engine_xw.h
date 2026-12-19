@@ -40,7 +40,7 @@
     static const int e = getenv("ARC_GEMM_XW_TM") ? atoi(getenv("ARC_GEMM_XW_TM")) : 0;
     const int def = xw_lanes() == 16 && xe2_g21_tile() ? 64 : 32;  // (the B60's die: 64 x 32, see xe2_g21 / xe2_g21_tile)
     if (e == 16 || e == 32 || e == 64) return e;
-    if (e) { static std::once_flag said; std::call_once(said, [&] { zlog::eprintf("prometheus: ARC_GEMM_XW_TM=%d not supported (16, 32 or 64): %d\n", e, def); }); }
+    if (e) { static std::once_flag said; std::call_once(said, [&] { zlog::eprintf("inferzero: ARC_GEMM_XW_TM=%d not supported (16, 32 or 64): %d\n", e, def); }); }
     return def;
   }
   bool xw_grf256() const {
@@ -55,7 +55,7 @@
     if (e == 0) return def;
     if (e == 1 || e == 2 || e == 4 || (xw_lanes() == 16 && (e == 6 || e == 8))) return e;
     static std::once_flag said;
-    std::call_once(said, [&] { zlog::eprintf("prometheus: ARC_GEMM_XW_NC=%d not supported here: %d\n", e, def); });
+    std::call_once(said, [&] { zlog::eprintf("inferzero: ARC_GEMM_XW_NC=%d not supported here: %d\n", e, def); });
     return def;
   }
   static bool xw_try() {
@@ -316,13 +316,13 @@
         // (48 columns, the 32 x 48 tile, 2026-11-22 .. 23: removed, slower in every form on the A770, #45)
         if (sscanf(t, "%dx%d", &tm, &cols) == 2 && (tm == 16 || tm == 32 || tm == 64) && (cols == 16 || cols == 32 || cols == 64))
           b.tm = tm, b.nc = cols / 16;
-        else zlog::eprintf("prometheus: ARC_GEMM_XW_SLM_TILE=%s not TMxCOLS with 16 / 32 / 64 each: 32x32\n", t);
+        else zlog::eprintf("inferzero: ARC_GEMM_XW_SLM_TILE=%s not TMxCOLS with 16 / 32 / 64 each: 32x32\n", t);
       }
       if (const char* w = getenv("ARC_GEMM_XW_SLM_WG")) {
         int x = 0, y = 0;
         if (sscanf(w, "%d,%d", &x, &y) == 2 && (x == 2 || x == 4 || x == 8) && (y == 2 || y == 4 || y == 8) && x * y <= 32)
           b.x = x, b.y = y;
-        else zlog::eprintf("prometheus: ARC_GEMM_XW_SLM_WG=%s not X,Y with 2 / 4 / 8 each and X x Y <= 32: 4,4\n", w);
+        else zlog::eprintf("inferzero: ARC_GEMM_XW_SLM_WG=%s not X,Y with 2 / 4 / 8 each and X x Y <= 32: 4,4\n", w);
       } else if (!zrt::integrated() && xw_split_env() && (!getenv("ARC_GEMM_XW_SLM_TILE") || (b.tm == 32 && b.nc == 2)) &&
                  (!getenv("ARC_GEMM_XW_SLM_CPS") || atoi(getenv("ARC_GEMM_XW_SLM_CPS")) == 1)) {
         // (a tile or stages set to the default values, 32x32 / CPS 1, count as unset: a sweep row that names them
@@ -348,7 +348,7 @@
       // (two stages of CPS chunks in local memory, 64 KB a work-group on DG2: else the default tile)
       const long chunk = (long)b.y * (b.tm / 8) * 512 + (long)b.x * b.nc * 1024;
       if (2 * b.cps * chunk > 65536) {
-        zlog::eprintf("prometheus: the big tile %dx%d, %d,%d, CPS %d needs %ld KB of local memory (64): 32x32, 4,4, CPS 1\n",
+        zlog::eprintf("inferzero: the big tile %dx%d, %d,%d, CPS %d needs %ld KB of local memory (64): 32x32, 4,4, CPS 1\n",
                       b.tm, 16 * b.nc, b.x, b.y, b.cps, 2 * b.cps * chunk / 1024);
         b = XwBig();
       }
@@ -385,7 +385,7 @@
         if (sscanf(w, "%d,%d", &x, &y) == 2 && (x == 2 || x == 4 || x == 8) && (y == 2 || y == 4 || y == 8) && x * y <= 32 &&
             2L * b.cps * ((long)y * (b.tm / 8) * 512 + (long)x * b.nc * 1024) <= 65536)
           b.x = x, b.y = y;
-        else zlog::eprintf("prometheus: ARC_GEMM_XW_SLM_WG_GU=%s not X,Y with 2 / 4 / 8 each, X x Y <= 32, in 64 KB: as the other GEMMs\n", w);
+        else zlog::eprintf("inferzero: ARC_GEMM_XW_SLM_WG_GU=%s not X,Y with 2 / 4 / 8 each, X x Y <= 32, in 64 KB: as the other GEMMs\n", w);
       } else if (!getenv("ARC_GEMM_XW_SLM_WG") && !zrt::integrated() && b.x == 4 && b.y == 4 && b.cps == 1 && b.tm == 32 &&
                  b.nc == 2) {
         // (a discrete 8-lane card where xw_big_cfg left 4 x 4, i.e. a tile, stages or SPLIT=0 asked: the gate / up at 4 x 8;
@@ -426,7 +426,7 @@
         if (g < 0 || sscanf(item.c_str() + eq + 1, "%d,%d", &x, &y) != 2 || !(x == 2 || x == 4 || x == 8) ||
             !(y == 2 || y == 4 || y == 8) || x * y > 32 ||
             2L * b.cps * ((long)y * (b.tm / 8) * 512 + (long)x * b.nc * 1024) > 65536) {
-          zlog::eprintf("prometheus: ARC_GEMM_XW_SLM_WG_ROLES: '%s' not group=X,Y (dn, attn, ffn, down, out; 2 / 4 / 8, X x Y <= 32)\n",
+          zlog::eprintf("inferzero: ARC_GEMM_XW_SLM_WG_ROLES: '%s' not group=X,Y (dn, attn, ffn, down, out; 2 / 4 / 8, X x Y <= 32)\n",
                         item.c_str());
           continue;
         }
@@ -436,7 +436,7 @@
         //  their own role, so a shape other than the default gave wrong logits there (the audit of 2026-11-23, M9).
         //  Refused until the reader takes the writer's: QUEUE. ffn, down and out are read by their group alone)
         if ((g == 0 || g == 1) && (b.x != xw_big_cfg().x || b.y != xw_big_cfg().y)) {
-          zlog::eprintf("prometheus: ARC_GEMM_XW_SLM_WG_ROLES: '%s' refused: GEMMs outside the group read that input "
+          zlog::eprintf("inferzero: ARC_GEMM_XW_SLM_WG_ROLES: '%s' refused: GEMMs outside the group read that input "
                         "(the default shape kept)\n", item.c_str());
           continue;
         }
@@ -775,8 +775,8 @@
     if (!xw_pack_w(gw, Mp) || !xw_pack_w(uw, Mp) || !xw_pack_a(Mp, gw.K)) return false;  // (the packed order only)
     if (xw_gu8_ok_ < 0) {
       xw_gu8_ok_ = xw_gu_check8() ? 1 : 0;
-      zlog::eprintf(xw_gu8_ok_ ? "prometheus: the FFN's gate and up in one gemm_xw8 launch (ARC_GEMM_XW_GU, results checked bit for bit)\n"
-                               : "prometheus: ARC_GEMM_XW_GU: the fused gate / up gemm_xw8 differs or does not build: two launches as before\n");
+      zlog::eprintf(xw_gu8_ok_ ? "inferzero: the FFN's gate and up in one gemm_xw8 launch (ARC_GEMM_XW_GU, results checked bit for bit)\n"
+                               : "inferzero: ARC_GEMM_XW_GU: the fused gate / up gemm_xw8 differs or does not build: two launches as before\n");
     }
     if (!xw_gu8_ok_) return false;
     // (ARC_GEMM_XW_WGL: the input in the block order wants both weights in it, else the two launches, each of which
@@ -859,7 +859,7 @@
         size_t diff = 0;
         for (size_t i = 0; i < c0.size(); ++i) diff += memcmp(&out[0][i], &out[1][i], 4) != 0;
         if (!sane || diff) {
-          zlog::eprintf("prometheus: ARC_GEMM_XW_GU (8 lanes) check %dx%d%s: %zu of %zu values differ%s\n", M, N,
+          zlog::eprintf("inferzero: ARC_GEMM_XW_GU (8 lanes) check %dx%d%s: %zu of %zu values differ%s\n", M, N,
                         wgl ? " (ARC_GEMM_XW_WGL)" : "", diff, c0.size(), sane ? "" : " (or no output)");
           ok = false;
         }
@@ -868,7 +868,7 @@
       for (cl_mem& bb : bufs) free_buf(bb);
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("prometheus: ARC_GEMM_XW_GU (8 lanes): %s\n", e.what());
+      zlog::eprintf("inferzero: ARC_GEMM_XW_GU (8 lanes): %s\n", e.what());
       ok = false;
     }
     for (cl_mem& bb : bufs) free_buf(bb);
@@ -890,8 +890,8 @@
     if (!h8_takes(gw, Mp) || !h8_takes(uw, Mp) || p140_take(gw, Mp) || p140_take(uw, Mp)) return false;
     if (xw_gu_ok_ < 0) {
       xw_gu_ok_ = xw_gu_check() ? 1 : 0;
-      zlog::eprintf(xw_gu_ok_ ? "prometheus: the FFN's gate and up in one gemm_xw launch (ARC_GEMM_XW_GU, results checked bit for bit)\n"
-                              : "prometheus: ARC_GEMM_XW_GU: the fused gate / up GEMM differs or does not build: two launches as before\n");
+      zlog::eprintf(xw_gu_ok_ ? "inferzero: the FFN's gate and up in one gemm_xw launch (ARC_GEMM_XW_GU, results checked bit for bit)\n"
+                              : "inferzero: ARC_GEMM_XW_GU: the fused gate / up GEMM differs or does not build: two launches as before\n");
     }
     if (!xw_gu_ok_) return false;
     cl_mem wqg = nullptr, whg = nullptr, wqu = nullptr, whu = nullptr;
@@ -959,7 +959,7 @@
           size_t diff = 0;
           for (size_t i = 0; i < c0.size(); ++i) diff += memcmp(&out[0][i], &out[1][i], 4) != 0;
           if (!sane || diff) {
-            zlog::eprintf("prometheus: ARC_GEMM_XW_GU check %dx%d wgy %d: %zu of %zu values differ%s\n", M, N, wgy, diff,
+            zlog::eprintf("inferzero: ARC_GEMM_XW_GU check %dx%d wgy %d: %zu of %zu values differ%s\n", M, N, wgy, diff,
                           c0.size(), sane ? "" : " (or no output)");
             ok = false;
           }
@@ -969,7 +969,7 @@
       for (cl_mem& b : bufs) free_buf(b);
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("prometheus: ARC_GEMM_XW_GU: %s\n", e.what());
+      zlog::eprintf("inferzero: ARC_GEMM_XW_GU: %s\n", e.what());
       ok = false;
     }
     for (cl_mem& b : bufs) free_buf(b);
@@ -1115,17 +1115,17 @@
       if (!ok && xw_lay_on()) {  // (the split DPAS failing: once more without it)
         xw_lay_ok_ = false;
         ok = xw_check();
-        zlog::eprintf("prometheus: ARC_GEMM_XW_DPASW: the split DPAS differs or does not build: the plain DPAS (%s)\n",
+        zlog::eprintf("inferzero: ARC_GEMM_XW_DPASW: the split DPAS differs or does not build: the plain DPAS (%s)\n",
                       ok ? "checked" : "differs too");
       }
       layk[key] = xw_lay_ok_;
       if (!ok && xw_split_) {  // (the split barrier failing: once more with the plain one)
         xw_split_ = false;
         ok = xw_check();
-        zlog::eprintf("prometheus: ARC_GEMM_XW_SPLIT: the split barrier differs or does not build: the plain barrier (%s)\n",
+        zlog::eprintf("inferzero: ARC_GEMM_XW_SPLIT: the split barrier differs or does not build: the plain barrier (%s)\n",
                       ok ? "checked" : "differs too");
       } else if (ok && xw_split_) {
-        zlog::eprintf("prometheus: gemm_xw8: the big tile's barrier split in arrive and wait (ARC_GEMM_XW_SPLIT, results "
+        zlog::eprintf("inferzero: gemm_xw8: the big tile's barrier split in arrive and wait (ARC_GEMM_XW_SPLIT, results "
                       "checked bit for bit)\n");
       }
       splk[key] = xw_split_;
@@ -1133,7 +1133,7 @@
       if (!ok && xw_2d_c() && !xw_c_rnd_ && !(rnd_env && atoi(rnd_env) == 0)) {
         xw_c_rnd_ = true;
         ok = xw_check();
-        zlog::eprintf("prometheus: ARC_GEMM_XW_2D: C in 2D blocks with the add's product rounded first (XW_C_RND): %s\n",
+        zlog::eprintf("inferzero: ARC_GEMM_XW_2D: C in 2D blocks with the add's product rounded first (XW_C_RND): %s\n",
                       ok ? "the same as gemm.cl, used" : "differs too");
         if (!ok) xw_c_rnd_ = false;
         crnd[key] = xw_c_rnd_;
@@ -1143,9 +1143,9 @@
       //  the 27B's 4K prompt, logits equal (manoreken2, issue #4, release .08))
       while (!ok && xw_2d()) {
         const bool c = xw_2d_c();
-        zlog::eprintf(c ? "prometheus: ARC_GEMM_XW_2D: gemm_xw with C in 2D blocks differs from gemm.cl or does not build "
+        zlog::eprintf(c ? "inferzero: ARC_GEMM_XW_2D: gemm_xw with C in 2D blocks differs from gemm.cl or does not build "
                           "on this driver: the plain form\n"
-                        : "prometheus: ARC_GEMM_XW_2D: gemm_xw's 2D loads differ from gemm.cl or do not build: without them "
+                        : "inferzero: ARC_GEMM_XW_2D: gemm_xw's 2D loads differ from gemm.cl or do not build: without them "
                           "(please report)\n");
         xw_2d_fb_ = 2;
         fb2d[key] = xw_2d_fb_;
@@ -1155,62 +1155,62 @@
       wglk[key] = ok && xw_wgl_try() && !xw_wgl_bad_;
       bgk[key] = wglk[key] && xw_bg_env() && !xw_bg_bad_;
       if (wglk[key] && xw_bg_env())
-        zlog::eprintf(bgk[key] ? "prometheus: gemm_xw8: the big tile's B read from global memory, only A in local memory "
+        zlog::eprintf(bgk[key] ? "inferzero: gemm_xw8: the big tile's B read from global memory, only A in local memory "
                                  "(ARC_GEMM_XW_BG, results checked bit for bit)\n"
-                               : "prometheus: ARC_GEMM_XW_BG differs or does not build: B through local memory\n");
+                               : "inferzero: ARC_GEMM_XW_BG differs or does not build: B through local memory\n");
       if (ok && xw_wgl_try())
-        zlog::eprintf(wglk[key] ? "prometheus: gemm_xw8: the big tile's operands in its work-group order (ARC_GEMM_XW_WGL, results "
+        zlog::eprintf(wglk[key] ? "inferzero: gemm_xw8: the big tile's operands in its work-group order (ARC_GEMM_XW_WGL, results "
                                   "checked bit for bit)\n"
-                                : "prometheus: ARC_GEMM_XW_WGL: the work-group order differs or does not build: the packed order\n");
+                                : "inferzero: ARC_GEMM_XW_WGL: the work-group order differs or does not build: the packed order\n");
       if (ok && xw_lay_on() && xw_big_on())
-        zlog::eprintf("%s", xw_dpasw_built() ?"prometheus: gemm_xw8: the big tile's DPAS split over fused EU pairs (ARC_GEMM_XW_DPASW, dpasw, results checked bit for bit)\n"
-                                         : "prometheus: ARC_GEMM_XW_DPASW: the big tile's work-group has an odd count of column sub-groups: the plain DPAS\n");
+        zlog::eprintf("%s", xw_dpasw_built() ?"inferzero: gemm_xw8: the big tile's DPAS split over fused EU pairs (ARC_GEMM_XW_DPASW, dpasw, results checked bit for bit)\n"
+                                         : "inferzero: ARC_GEMM_XW_DPASW: the big tile's work-group has an odd count of column sub-groups: the plain DPAS\n");
       if (ok && !xw_lsc_opt().empty() && xw_big_on())
-        zlog::eprintf("prometheus: gemm_xw8: the big tile's loads with the compiler's cache policy %s (ARC_GEMM_XW_LSC)\n",
+        zlog::eprintf("inferzero: gemm_xw8: the big tile's loads with the compiler's cache policy %s (ARC_GEMM_XW_LSC)\n",
                       getenv("ARC_GEMM_XW_LSC"));
       if (ok) {
-        zlog::eprintf("prometheus: the H8 GEMMs on XMX with %d x %d tiles (%s, results checked bit for bit)%s%s\n",
+        zlog::eprintf("inferzero: the H8 GEMMs on XMX with %d x %d tiles (%s, results checked bit for bit)%s%s\n",
                 xw_tm(), 16 * xw_nc(), xw_lanes() == 8 ? "gemm_xw8, 8 lanes" : "gemm_xw", xw_emu_ ? " (DPAS emulated: tests)" : "",
                 xw_nc() == 6 ? "; a width's rest after its 96s 64 columns wide" : "");
         if (xw_2d())
-          zlog::eprintf("prometheus: gemm_xw %s in 2D blocks (ARC_GEMM_XW_2D, =0 off)\n",
+          zlog::eprintf("inferzero: gemm_xw %s in 2D blocks (ARC_GEMM_XW_2D, =0 off)\n",
                         xw_2d_c() ? "loads and stores" : "loads");
         else if (getenv("ARC_GEMM_XW_2D") && atoi(getenv("ARC_GEMM_XW_2D")) != 0 && xw_2d_fb_ == 0)
-          zlog::eprintf("prometheus: ARC_GEMM_XW_2D needs 16-lane XMX with 2D block loads: not used\n");
+          zlog::eprintf("inferzero: ARC_GEMM_XW_2D needs 16-lane XMX with 2D block loads: not used\n");
         if (!xw_pf_defs().empty())
-          zlog::eprintf("prometheus: gemm_xw prefetches the %s of the chunk %d ahead (ARC_GEMM_XW_PF=%d)%s\n",
+          zlog::eprintf("inferzero: gemm_xw prefetches the %s of the chunk %d ahead (ARC_GEMM_XW_PF=%d)%s\n",
                         xw_pf_eff() == 1 ? "weights" : xw_pf_eff() == 2 ? "activations" : "weights and activations",
                         xw_lanes() == 16 ? xw_pfd_v() : xw_pfd(), xw_pf_eff(),
                         xw_lanes() == 16 && xw_pfl() ? (xw_pfl_form() == 2 ? ", the lean loop with the chunk test (ARC_GEMM_XW_PFL=2)" : ", the lean loop (ARC_GEMM_XW_PFL, =0 off)") : "");
         if (xw_shape_on())
-          zlog::eprintf("prometheus: gemm_xw8: a tile per GEMM shape: 16 x 32 where N <= %d and K <= 8192, else 32 x 16 "
+          zlog::eprintf("inferzero: gemm_xw8: a tile per GEMM shape: 16 x 32 where N <= %d and K <= 8192, else 32 x 16 "
                         "with 4 column sub-groups (ARC_GEMM_XW_SHAPE=0: one tile)\n", hp.n_embd);
         if (xw_lanes() == 8 && xw_nc_e())
-          zlog::eprintf("prometheus: gemm_xw8: the GEMMs %d columns wide (n_embd) at %d x %d (ARC_GEMM_XW_NC_E)\n", hp.n_embd,
+          zlog::eprintf("inferzero: gemm_xw8: the GEMMs %d columns wide (n_embd) at %d x %d (ARC_GEMM_XW_NC_E)\n", hp.n_embd,
                         xw_tm(), 16 * xw_nc_e());
         if (xw_wgx() > 1 || xw_lock())
-          zlog::eprintf("prometheus: gemm_xw work-groups of up to %d column sub-groups%s\n", xw_wgx(),
+          zlog::eprintf("inferzero: gemm_xw work-groups of up to %d column sub-groups%s\n", xw_wgx(),
                         xw_lock() ? (xw_k128() ? ", in step each 128 values (ARC_GEMM_XW_LOCK=1, ARC_GEMM_XW_K128=1)" : ", in step each 64-value chunk (ARC_GEMM_XW_LOCK=1)") : "");
         if (xw_slm_wgy() && xw_lanes() == 8)  // (skipzx-lab, #45: nothing said it was on)
-          zlog::eprintf("prometheus: gemm_xw8: operands through local memory, %d token sub-groups a work-group where they "
+          zlog::eprintf("inferzero: gemm_xw8: operands through local memory, %d token sub-groups a work-group where they "
                         "divide the tokens (ARC_GEMM_XW_SLM)\n", xw_slm_wgy());
         if (xw_big_on()) {
           const XwBig& b = xw_big_cfg();
-          zlog::eprintf("prometheus: gemm_xw8: %d x %d tiles through local memory, %d x %d sub-groups, %d chunk%s a stage, "
+          zlog::eprintf("inferzero: gemm_xw8: %d x %d tiles through local memory, %d x %d sub-groups, %d chunk%s a stage, "
                         "where they fit (N a multiple of %d, %d-token multiples), the tiles above elsewhere "
                         "(ARC_GEMM_XW_BIG=0: off)\n", b.tm, 16 * b.nc, b.x, b.y, b.cps, b.cps > 1 ? "s" : "",
                         16 * b.nc * b.x, b.tm * b.y);
           const XwBig& g = xw_big_gu_cfg();
           if (g.x != b.x || g.y != b.y)
-            zlog::eprintf("prometheus: gemm_xw8: the FFN's gate and up with %d x %d sub-groups (ARC_GEMM_XW_SLM_WG_GU)\n", g.x, g.y);
+            zlog::eprintf("inferzero: gemm_xw8: the FFN's gate and up with %d x %d sub-groups (ARC_GEMM_XW_SLM_WG_GU)\n", g.x, g.y);
         }
         if (xw_ptr() && xw_lanes() == 8)
-          zlog::eprintf("prometheus: gemm_xw8: the local-memory copy's addresses set once before the loop "
+          zlog::eprintf("inferzero: gemm_xw8: the local-memory copy's addresses set once before the loop "
                         "(ARC_GEMM_XW_PTR=1)\n");
         if (xw_epi2() && xw_lanes() == 8)
-          zlog::eprintf("prometheus: gemm_xw8: the epilogue a row at a time (ARC_GEMM_XW_EPI2)\n");
+          zlog::eprintf("inferzero: gemm_xw8: the epilogue a row at a time (ARC_GEMM_XW_EPI2)\n");
       } else
-        zlog::eprintf("prometheus: %s differs from gemm.cl or does not build: not used (please report)\n",
+        zlog::eprintf("inferzero: %s differs from gemm.cl or does not build: not used (please report)\n",
                 xw_lanes() == 8 ? "gemm_xw8" : "gemm_xw");
     }
     xw_wgl_ok_ = wglk.count(key) && wglk[key] ? 1 : 0;
@@ -1224,11 +1224,11 @@
     if (!xw_ || (xw_emu_ && h8p_env() != 2)) h8p_ = h8_ = xw_ = false;
     if (!first_for_device("h8p")) return;
     if (xw_)
-      LOG_INF("prometheus: the larger dense prompt GEMMs in H8 on %d-lane XMX%s, chunks of %d+ tokens "
+      LOG_INF("inferzero: the larger dense prompt GEMMs in H8 on %d-lane XMX%s, chunks of %d+ tokens "
               "(ARC_H8_DENSE=0 off)\n",
               xw_lanes(), xw_emu_ ? " (DPAS emulated: tests)" : "", p140_min(false));
     else
-      LOG_WRN("prometheus: ARC_H8_DENSE: the XMX tile is not used on this GPU (above): the prompt GEMMs as before\n");
+      LOG_WRN("inferzero: ARC_H8_DENSE: the XMX tile is not used on this GPU (above): the prompt GEMMs as before\n");
   }
   // random H8R weights (int8 values, per-column scales), int8 activations with per-token scales over three decades;
   // stored, in 3 split-K pieces, added and with the fused SwiGLU; two shapes (a partial row group, two and three
@@ -1367,10 +1367,10 @@
                       throw;
                     } catch (const std::exception& e) {
                       if (form & 16) {
-                        if (!xw_bg_bad_) zlog::eprintf("prometheus: ARC_GEMM_XW_BG: %s\n", e.what());
+                        if (!xw_bg_bad_) zlog::eprintf("inferzero: ARC_GEMM_XW_BG: %s\n", e.what());
                         xw_bg_bad_ = true;
                       } else {
-                        if (!xw_wgl_bad_) zlog::eprintf("prometheus: ARC_GEMM_XW_WGL: %s\n", e.what());
+                        if (!xw_wgl_bad_) zlog::eprintf("inferzero: ARC_GEMM_XW_WGL: %s\n", e.what());
                         xw_wgl_bad_ = true;
                       }
                     }
@@ -1388,7 +1388,7 @@
             if (!sane || memcmp(out[0].data(), out[1].data(), c0.size() * 4)) {
               if (form & 28) {  // (a WGL / BG form: only that switch off, not the XMX GEMMs)
                 (form & 16 ? xw_bg_bad_ : xw_wgl_bad_) = true;
-                zlog::eprintf("prometheus: ARC_GEMM_XW_WGL check %dx%d mode %d wgy %d form %d differs%s\n", M, N, mode, wgy, form,
+                zlog::eprintf("inferzero: ARC_GEMM_XW_WGL check %dx%d mode %d wgy %d form %d differs%s\n", M, N, mode, wgy, form,
                               sane ? "" : " (or no output)");
                 continue;
               }
@@ -1402,7 +1402,7 @@
                 if (d && diag && shown < 6) {
                   int32_t a, b;
                   memcpy(&a, &out[0][i], 4), memcpy(&b, &out[1][i], 4);
-                  zlog::eprintf("prometheus: ARC_GEMM_XW_DIAG %dx%d mode %d wgy %d: row %zu col %zu: gemm.cl %.9g gemm_xw %.9g "
+                  zlog::eprintf("inferzero: ARC_GEMM_XW_DIAG %dx%d mode %d wgy %d: row %zu col %zu: gemm.cl %.9g gemm_xw %.9g "
                                 "(C before %.9g, %d ulp)\n", M, N, mode, wgy, i / ldc, i % ldc, out[0][i], out[1][i], c0[i], b - a);
                   ++shown;
                 }
@@ -1426,6 +1426,6 @@
       bad += std::string(" build: ") + e.what();
     }
     for (cl_mem& b : bufs) free_buf(b);
-    if (!bad.empty()) zlog::eprintf("prometheus: gemm_xw check:%s\n", bad.c_str());
+    if (!bad.empty()) zlog::eprintf("inferzero: gemm_xw check:%s\n", bad.c_str());
     return built && bad.empty();
   }

@@ -13,7 +13,7 @@ $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $root "scripts\dspark.ps1")
 $bad = New-Object System.Collections.Generic.List[string]
 function Check([string]$what, [bool]$ok, [string]$got = "") { if (-not $ok) { $bad.Add("$what$(if ($got) { ": $got" })") } }
-$T = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-dspark-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$T = Join-Path ([IO.Path]::GetTempPath()) ("inferzero-dspark-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 function New-File([string]$p) { New-Item -ItemType Directory -Force (Split-Path $p -Parent) | Out-Null; [IO.File]::WriteAllText($p, "x") ; return $p }
 $oldData = $env:ARC_DATA_DIR
 try {

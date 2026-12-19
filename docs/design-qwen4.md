@@ -17,9 +17,9 @@ before the loader is written.
 ## 1. What it is: Flash Next's architecture at the 35B's size
 
 Qwen3.8 Flash Next was Qwen's preview of this design. Its GGUF architecture is `qwen4exp`, and Qwen4's is too: the
-same blocks, the same hyper-connections, PLE, QSA and MTP. prometheus runs Flash Next since 2026-10-24
+same blocks, the same hyper-connections, PLE, QSA and MTP. inferzero runs Flash Next since 2026-10-24
 ([flash-next-spec.md](flash-next-spec.md)), so every block kind Qwen4 needs exists in the engine. The model's shapes
-are those of the Qwen3.6 35B-A3B, which prometheus also runs.
+are those of the Qwen3.6 35B-A3B, which inferzero also runs.
 
 | | Qwen4-35B-A3B (GGUF metadata) | Flash Next | Qwen3.6 35B-A3B |
 |---|---|---|---|
@@ -80,7 +80,7 @@ read 16 rows a token, as Flash Next's is: from the SSD, on the CPU.
 
 The whole file (72,477 characters at master after 74e7f446) and the QSA mask rules in `llama-memory-hybrid-idx.cpp`
 `set_input_kpool`. The graph is Flash Next's: no block computes differently. What differs is in the numbers the
-metadata gives, which prometheus already reads from the file:
+metadata gives, which inferzero already reads from the file:
 
 - **PLE** (`build_ple`, `llm_graph_input_qwen4exp_ple::set_input`):
   - the conv's dilation is `ple.ngram_size` (3) and its taps `ple.conv_kernel` (4), so the history is 9 tokens, as
@@ -97,7 +97,7 @@ metadata gives, which prometheus already reads from the file:
 - **QSA's own-block rule** (`set_input_kpool`, in order mode): a token at rank r in its sequence sees the
   floor((r + 1) / 4) complete blocks, its own block among them when it completes it (that block then competes by score
   like the others; it is not forced in), and the tail: the last (r + 1) % 4 cells, its own cell included, always kept.
-  The top min(n_blocks, 2048 / 4 = 512) blocks by score. prometheus's `qsa_score` (nv = (pos + 1) / QR) and the
+  The top min(n_blocks, 2048 / 4 = 512) blocks by score. inferzero's `qsa_score` (nv = (pos + 1) / QR) and the
   selection without `QSA_OWN` do the same; `QSA_OWN` is the QSA 27B's rule only.
 - **The attention's q / gate split** (`build_layer_attn`): `attn_q` [2048, 8192] holds, per head, 256 query values then
   256 gate values (interleaved per head, not two halves); q / k RMS-normed per head, IMRoPE on 64 dims, scale

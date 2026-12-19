@@ -1,5 +1,5 @@
 // GET /metrics: the server's numbers in Prometheus' text format (docs/logging.md), named as vLLM's are with an
-// prometheus: prefix in place of vllm:, so a vLLM dashboard reads them with that prefix changed. Numbers only, never a
+// inferzero: prefix in place of vllm:, so a vLLM dashboard reads them with that prefix changed. Numbers only, never a
 // prompt's text. Counters and histograms per model (label model_name, the served alias); gauges for now.
 #pragma once
 #include <algorithm>
@@ -150,29 +150,29 @@ inline std::string render() {
   std::lock_guard<std::mutex> lk(r.mu);
   std::string o;
   auto head = [&](const char* name, const char* type, const char* help) {
-    o += std::string("# HELP prometheus:") + name + " " + help + "\n# TYPE prometheus:" + name + " " + type + "\n";
+    o += std::string("# HELP inferzero:") + name + " " + help + "\n# TYPE inferzero:" + name + " " + type + "\n";
   };
   const std::string cur = esc(r.model);
   // gauges
   head("num_requests_running", "gauge", "Requests being processed (prompt or generation).");
-  o += "prometheus:num_requests_running{model_name=\"" + cur + "\"} " + std::to_string(r.running.load()) + "\n";
+  o += "inferzero:num_requests_running{model_name=\"" + cur + "\"} " + std::to_string(r.running.load()) + "\n";
   head("num_requests_waiting", "gauge", "Requests waiting for their turn.");
-  o += "prometheus:num_requests_waiting{model_name=\"" + cur + "\"} " +
+  o += "inferzero:num_requests_waiting{model_name=\"" + cur + "\"} " +
        std::to_string(std::max(0, r.inflight.load() - r.running.load())) + "\n";
   head("kv_cache_usage_perc", "gauge", "Context use of the last request, 0 to 1.");
-  o += "prometheus:kv_cache_usage_perc{model_name=\"" + cur + "\"} " + num(r.kv_usage) + "\n";
+  o += "inferzero:kv_cache_usage_perc{model_name=\"" + cur + "\"} " + num(r.kv_usage) + "\n";
   head("context_max_tokens", "gauge", "The context the loaded model serves, tokens.");
-  o += "prometheus:context_max_tokens{model_name=\"" + cur + "\"} " + std::to_string(r.ctx) + "\n";
+  o += "inferzero:context_max_tokens{model_name=\"" + cur + "\"} " + std::to_string(r.ctx) + "\n";
   head("gpu_memory_bytes", "gauge", "GPU memory the loaded model takes.");
-  o += "prometheus:gpu_memory_bytes{model_name=\"" + cur + "\"} " + num(r.gpu_bytes) + "\n";
+  o += "inferzero:gpu_memory_bytes{model_name=\"" + cur + "\"} " + num(r.gpu_bytes) + "\n";
   head("model_info", "gauge", "The loaded model, 1.");
   if (!r.model.empty())
-    o += "prometheus:model_info{model_name=\"" + cur + "\",arch=\"" + esc(r.arch) + "\",ctx=\"" + std::to_string(r.ctx) +
+    o += "inferzero:model_info{model_name=\"" + cur + "\",arch=\"" + esc(r.arch) + "\",ctx=\"" + std::to_string(r.ctx) +
          "\",gpus=\"" + std::to_string(r.gpus) + "\"} 1\n";
   // counters
   auto counter = [&](const char* name, const char* help, uint64_t PerModel::*f) {
     head(name, "counter", help);
-    for (auto& [mn, p] : r.m) o += std::string("prometheus:") + name + "{model_name=\"" + esc(mn) + "\"} " + std::to_string(p.*f) + "\n";
+    for (auto& [mn, p] : r.m) o += std::string("inferzero:") + name + "{model_name=\"" + esc(mn) + "\"} " + std::to_string(p.*f) + "\n";
   };
   counter("prompt_tokens_total", "Prompt tokens processed (cached ones included).", &PerModel::prompt);
   counter("generation_tokens_total", "Tokens generated.", &PerModel::gen);
@@ -183,7 +183,7 @@ inline std::string render() {
   head("request_success_total", "counter", "Requests finished, by finish reason.");
   for (auto& [mn, p] : r.m)
     for (auto& [fr, n] : p.success)
-      o += "prometheus:request_success_total{model_name=\"" + esc(mn) + "\",finished_reason=\"" + esc(fr) + "\"} " + std::to_string(n) + "\n";
+      o += "inferzero:request_success_total{model_name=\"" + esc(mn) + "\",finished_reason=\"" + esc(fr) + "\"} " + std::to_string(n) + "\n";
   // histograms
   auto hist = [&](const char* name, const char* help, Hist PerModel::*f) {
     head(name, "histogram", help);
@@ -193,12 +193,12 @@ inline std::string render() {
       uint64_t acc = 0;
       for (size_t i = 0; i < h.b->size(); ++i) {
         acc += h.c[i];
-        o += std::string("prometheus:") + name + "_bucket{" + lab + ",le=\"" + num((*h.b)[i]) + "\"} " + std::to_string(acc) + "\n";
+        o += std::string("inferzero:") + name + "_bucket{" + lab + ",le=\"" + num((*h.b)[i]) + "\"} " + std::to_string(acc) + "\n";
       }
       acc += h.c.back();
-      o += std::string("prometheus:") + name + "_bucket{" + lab + ",le=\"+Inf\"} " + std::to_string(acc) + "\n";
-      o += std::string("prometheus:") + name + "_sum{" + lab + "} " + num(h.sum) + "\n";
-      o += std::string("prometheus:") + name + "_count{" + lab + "} " + std::to_string(h.n) + "\n";
+      o += std::string("inferzero:") + name + "_bucket{" + lab + ",le=\"+Inf\"} " + std::to_string(acc) + "\n";
+      o += std::string("inferzero:") + name + "_sum{" + lab + "} " + num(h.sum) + "\n";
+      o += std::string("inferzero:") + name + "_count{" + lab + "} " + std::to_string(h.n) + "\n";
     }
   };
   hist("time_to_first_token_seconds", "Time from the request's arrival to its first token.", &PerModel::ttft);
@@ -210,7 +210,7 @@ inline std::string render() {
   hist("request_generation_tokens", "Generated tokens per request.", &PerModel::gtok);
   head("http_requests_total", "counter", "HTTP requests answered, by method, handler and status.");
   for (auto& [k, n] : r.http)
-    o += "prometheus:http_requests_total{method=\"" + esc(std::get<0>(k)) + "\",handler=\"" + esc(std::get<1>(k)) +
+    o += "inferzero:http_requests_total{method=\"" + esc(std::get<0>(k)) + "\",handler=\"" + esc(std::get<1>(k)) +
          "\",status=\"" + std::to_string(std::get<2>(k)) + "\"} " + std::to_string(n) + "\n";
   return o;
 }

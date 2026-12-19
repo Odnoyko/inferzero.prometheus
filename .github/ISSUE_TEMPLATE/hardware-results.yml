@@ -24,7 +24,7 @@ body:
   - type: input
     id: release
     attributes:
-      label: prometheus release or commit
+      label: inferzero release or commit
       description: e.g. 2026.11.18.05 (the package's folder name) or a git commit
     validations:
       required: true

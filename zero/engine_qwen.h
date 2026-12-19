@@ -58,7 +58,7 @@
                           : C % 128         ? "channels not in groups of 128"
                           : "the GEMV's form (split-K, the two-pass activations in two launches, rows a sub-group or "
                             "work-group that do not fit groups of 128, or a matrix in host memory)";
-        if (why) std::call_once(said, [&] { zlog::eprintf("prometheus: ARC_GDN_CONV_EPI: the separate gdn_conv kept: %s\n", why); });
+        if (why) std::call_once(said, [&] { zlog::eprintf("inferzero: ARC_GDN_CONV_EPI: the separate gdn_conv kept: %s\n", why); });
       }
     };
     if (cur_T_ == 1 && L.qz.raw) {
@@ -539,7 +539,7 @@
         const double d = qsa_fx16_check(defs, nt, nhw);
         it = known.emplace(key, d >= 0).first;
         if (d >= 0)
-          zlog::eprintf("prometheus: precise mode's prompt attention in f16 on XMX (attn_fx16%s, %d x 8 tokens x %d heads a "
+          zlog::eprintf("inferzero: precise mode's prompt attention in f16 on XMX (attn_fx16%s, %d x 8 tokens x %d heads a "
                         "work-group; against attn_fa: max difference %.1e of the output range)\n",
                         mode == 2 ? ", DPAS emulated: tests" : "", nt, nhw, d);
       }
@@ -609,7 +609,7 @@
         worst = std::max(worst, mref > 0 ? mdiff / mref : 1e30);
       }
       if (worst > tol) {
-        zlog::eprintf("prometheus: attn_fx16 differs from attn_fa by %.2e of the output range (more than %.0e): attn_fa "
+        zlog::eprintf("inferzero: attn_fx16 differs from attn_fa by %.2e of the output range (more than %.0e): attn_fa "
                       "(please report)\n", worst, tol);
         worst = -1;
       }
@@ -617,7 +617,7 @@
       for (cl_mem& m : bufs) free_buf(m);
       throw;
     } catch (const std::exception& e) {
-      zlog::eprintf("prometheus: attn_fx16 does not build here (%s): attn_fa\n", e.what());
+      zlog::eprintf("inferzero: attn_fx16 does not build here (%s): attn_fa\n", e.what());
       worst = -1;
     }
     for (cl_mem& m : bufs) free_buf(m);
@@ -647,10 +647,10 @@
       for (size_t i = 0; same && i < want.size(); ++i) same = got[1 + i] == want[i];
       ++rows;
       if (!same && ++bad <= 20)
-        zlog::eprintf("prometheus: qsl check: layer %d row %d position %d: the list has %d tiles, the mask %zu%s\n", L.il,
+        zlog::eprintf("inferzero: qsl check: layer %d row %d position %d: the list has %d tiles, the mask %zu%s\n", L.il,
                       m, pos, got[0], want.size(), got[0] == (int)want.size() ? " (other tiles)" : "");
     }
-    if (rows % 1000 < (long)T) zlog::eprintf("prometheus: qsl check: %ld rows, %ld differ\n", rows, bad);
+    if (rows % 1000 < (long)T) zlog::eprintf("inferzero: qsl check: %ld rows, %ld differ\n", rows, bad);
   }
   // (a_out >= 0, the plan's fgate (feat/attn-dec3 1c), up to 8 rows: attn_fa also gates and quantizes its output as
   //  attn_gate_quant would, rows Mp, act32 a_out; true when it did, so layer_attn skips attn_gate_quant)

@@ -4,18 +4,18 @@ The server (`serverz`) writes its log to stderr and, since 2026-11-23, to a file
 
 | | Windows | Linux |
 |---|---|---|
-| this run | `%USERPROFILE%\.prometheus\logs\server.log` | `~/.prometheus/logs/server.log` |
+| this run | `%USERPROFILE%\.inferzero\logs\server.log` | `~/.inferzero/logs/server.log` |
 | earlier runs | `server_<date>_<time>.log` / `.zip` in the same folder | the same |
 
 - The file is written anew at each start (see [Old logs](#old-logs)).
 - `--log-dir D` (serverz, `zero-launcher.sh`, `zero-server -LogDir D`) or `ARC_LOG_DIR=D` puts all of them in D.
   `ARC_DATA_DIR` moves the default folder with the rest of the data. A folder that cannot be written gives a `W`
   line and the default one; when that cannot be written either, the log stays on stderr only.
-- stderr still gets every line: the terminal, `journalctl --user -u prometheus -f` for the systemd service, and
+- stderr still gets every line: the terminal, `journalctl --user -u inferzero -f` for the systemd service, and
   `docker logs` show it as before.
 - `zero-server logs`, `./zero-launcher.sh --logs` and the launcher's Log tab read the file.
 - `--log-file F` keeps one more copy, appended. `--log-disable` turns the log and the file off.
-- **Docker:** `compose.yaml` mounts `~/.prometheus`, so `~/.prometheus/logs` survives the container. An
+- **Docker:** `compose.yaml` mounts `~/.inferzero`, so `~/.inferzero/logs` survives the container. An
   `ARC_LOG_DIR` must point inside a mounted folder to survive it too.
 
 When the GPU fails, the error lines and a crash report go into the file too. The hang marker names the log of that
@@ -60,7 +60,7 @@ runz and the other tools print as before, byte for byte: the bench scripts parse
 ## What the log says
 
 **At start**, before the model:
-- **Build:** `prometheus 2026.11.12.12 (built …, commit …)` from `bin\PREBUILT.txt` in a package, else "built from source".
+- **Build:** `inferzero 2026.11.12.12 (built …, commit …)` from `bin\PREBUILT.txt` in a package, else "built from source".
 - **System:** the Windows build (on Linux the distribution and the kernel), the CPU, logical processors, RAM (total
   and free).
 - **GPU:** name, driver, EUs, clock, memory (shared with the CPU or its own), XMX, sub-group sizes.
@@ -101,17 +101,17 @@ failed device allocation names its size, the GPU and what the engine had allocat
 the free RAM. A kernel that fails names itself, its launch size and, while it waited, the last 64 launches.
 
 **The GPU failsafe** ([gpu-failsafe.md](gpu-failsafe.md)), `E` lines:
-- `prometheus: GPU hang: GPU 0: the work it was given did not finish within 60 s (ARC_GPU_WAIT_S) (the last kernel
+- `inferzero: GPU hang: GPU 0: the work it was given did not finish within 60 s (ARC_GPU_WAIT_S) (the last kernel
   launched: attn_x8, in attn_bench)`, and then `no GPU work starts again until the computer restarts (marker …)`.
   Exit code 3. The limit is on only when `ARC_GPU_WAIT_S` is set (`bench/gpu_guard.ps1` sets it for test runs).
-- `prometheus: GPU lost: Level Zero error 0x70000001 (device lost: …) at …`: the driver reset the GPU. Exit code 4,
+- `inferzero: GPU lost: Level Zero error 0x70000001 (device lost: …) at …`: the driver reset the GPU. Exit code 4,
   the marker written.
 - Any other Level Zero failure mid-work: the error line as before, exit code 5.
-- At start, while the marker is from this start of the computer: `prometheus: a GPU hang at 03:51 UTC in attn_x8
+- At start, while the marker is from this start of the computer: `inferzero: a GPU hang at 03:51 UTC in attn_x8
   (attn_bench): restart the computer (Restart, not Shut down) before using the GPU again (or delete …, run runz --clear-hang, or set
   ARC_IGNORE_HANG=1)`, exit code 3. A marker from an earlier start is deleted with an `I` line; one that cannot be
   read is a `W` line and ignored.
-- `ARC_WAIT_STATS=1`: `prometheus: the longest single GPU wait: … s` at the end of the run.
+- `ARC_WAIT_STATS=1`: `inferzero: the longest single GPU wait: … s` at the end of the run.
 
 ## Copying the log for an issue
 
@@ -141,12 +141,12 @@ opens them.
 - **After a GPU hang,** while the hang marker refuses starts, nothing is rotated, so the run the marker names stays.
 - `zero-server -LogDir D` is kept (in `log-dir.txt`) for later starts, `logs` and `doctor`; `-LogDir default` forgets it.
   A relative folder is made absolute.
-- Before 2026-11-23 the current log was `%USERPROFILE%\.prometheus\server.log`, at the folder's top. The first start
+- Before 2026-11-23 the current log was `%USERPROFILE%\.inferzero\server.log`, at the folder's top. The first start
   after the update moves it into `logs` as an earlier run.
 
 ## `GET /metrics`
 
-Prometheus' text format. The names are vLLM's, with `prometheus:` in place of `vllm:`, so a vLLM Grafana dashboard
+Prometheus' text format. The names are vLLM's, with `inferzero:` in place of `vllm:`, so a vLLM Grafana dashboard
 works with that prefix changed. Numbers only, never a prompt's text. Every series but `http_requests_total` has the label `model_name` (the served
 alias); control bytes in a label show as `?`.
 
@@ -164,7 +164,7 @@ stay few. Through remote access, `/metrics` needs the sign-in like every other p
 
 New messages use `LOG_ERR / LOG_WRN / LOG_INF / LOG_DBG(fmt, …)`. The old `fprintf(stderr, …)` calls became
 `zlog::eprintf(…)`: info, or a level from the line itself: E for "error" / "fatal" / "crashed" at its start
-(also after a tag such as `prometheus: `), "error 0x" near the start, "out of memory" or "device lost" anywhere; W for
+(also after a tag such as `inferzero: `), "error 0x" near the start, "out of memory" or "device lost" anywhere; W for
 "warning", "failed", "cannot", "could not", "not found" at its start. The Level Zero errors, a missing driver and
 the GPU running out of memory are `LOG_ERR` by name. The `LOG_*` macros also hand their arguments to an `fprintf` that
 never runs, so the compiler checks the format (C4477) as it did for the old calls. A line that a program reads goes

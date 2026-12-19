@@ -16,7 +16,7 @@
 #   -Tokens N                 the picture's tokens at most (default: the projector's own; 300 with -Sim)
 #   -Steps N                  the answer's steps (default 32)
 #   -Sim                      every shard on one GPU (ARC_TP_SIM=1): correctness only, the times mean nothing
-#   -Out FILE                 the file to write (default prometheus-vision-split-<date>.txt)
+#   -Out FILE                 the file to write (default inferzero-vision-split-<date>.txt)
 #   -StepLimit S              a run still going after S seconds is stopped as a hang (default 600); a hang or a lost GPU
 #                             ends the series
 param(
@@ -50,10 +50,10 @@ $splits = @(($Gpus -join ",") -split "," | ForEach-Object { $_.Trim() } | Where-
 if ($splits.Count -eq 0) { Write-Host "vision_split: -Gpus takes 2..9, e.g. 2 or 2,3,4" -ForegroundColor Red; exit 1 }
 if ($Sim -and $Tokens -le 0) { $Tokens = 300 }  # (every shard on one GPU: a small picture keeps the memory in bounds)
 if (-not $Out) {
-  $Out = Join-Path (Get-Location) ("prometheus-vision-split-" + (Get-Date -Format "yyyy-MM-dd-HHmm") + ".txt")
+  $Out = Join-Path (Get-Location) ("inferzero-vision-split-" + (Get-Date -Format "yyyy-MM-dd-HHmm") + ".txt")
 }
 $tag = [Guid]::NewGuid().ToString("N").Substring(0, 8)
-$work = Join-Path ([IO.Path]::GetTempPath()) "prometheus-vision-split-$tag"
+$work = Join-Path ([IO.Path]::GetTempPath()) "inferzero-vision-split-$tag"
 New-Item -ItemType Directory $work | Out-Null
 # (a copy of the picture: vision_testz writes its rows and ids next to it, so they stay out of your folder)
 $pic = Join-Path $work ("picture" + [IO.Path]::GetExtension($Image))
@@ -69,7 +69,7 @@ function Get-Field($lines, [string]$re) {
 
 $pre = Join-Path $root "bin\PREBUILT.txt"
 $ver = if (Test-Path $pre) { (Get-Content $pre -Encoding UTF8)[0] } else { "a build from source" }
-Say "prometheus vision_split: $ver"
+Say "inferzero vision_split: $ver"
 Say ("model {0}, projector {1}, picture {2}; splits {3}; {4} steps{5}{6}" -f (Split-Path $Model -Leaf),
   (Split-Path $Mmproj -Leaf), (Split-Path $Image -Leaf), ($splits -join ","), $Steps,
   $(if ($Tokens -gt 0) { ", at most $Tokens picture tokens" } else { "" }),
