@@ -2,14 +2,12 @@
 > numbers, none of which this fork has re-measured. Relative links below resolve from the repository root, not from
 > `docs/`. The fork's own README is [../README.md](../README.md).
 
-# prometheus
+# inferzero
 
-> **Fork notice.** prometheus is a fork of [inferzero](https://github.com/rizagp/inferzero) by rizagp (Apache-2.0, see
-> `LICENSE` and `NOTICE`), renamed from it and extended with a patch set for the discrete Arc A770 (Alchemist).
+> **Fork notice.** This repository is a fork of [inferzero](https://github.com/rizagp/inferzero) by rizagp (Apache-2.0, see
+> `LICENSE` and `NOTICE`), extended with a patch set for the discrete Arc A770 (Alchemist).
 > Everything below is upstream's text and still describes upstream's project; links to its releases, issues and
-> sponsor page point to upstream. The data folder is `~/.prometheus` (upstream: `~/.inferzero`), the environment
-> variables are `PROMETHEUS_*`; the `ARC_*` switches and the GGUF package keys (`inferzero.*`) are unchanged so
-> existing packages still load.
+> sponsor page point to upstream. Names, data folder (`~/.inferzero`), environment variables and GGUF package keys are upstream's.
 
 **Fast local LLMs on an Intel laptop iGPU.** A from-scratch inference engine for **Intel integrated GPUs
 (Xe-LPG / Meteor Lake "Arc Graphics"; Xe2 / Xe3 such as Lunar Lake and Panther Lake's Arc B390 too)**, written in
@@ -67,14 +65,14 @@ Discrete Arc cards work too, experimentally: the B-series (Xe2: B580, B570, Pro 
 A-series (Alchemist: A770, A750, A580, A380) and the Data Center GPU Max. A user runs 1-4 Arc Pro B60s, another two A770s, and one model can be split over
 several cards (`--gpus N`). See [Discrete GPUs](#discrete-arc-gpus-experimental).
 
-**Linux** (Ubuntu 24.04 or newer): download `prometheus-<version>-linux-x64.tar.gz` from the same release, unpack it, and
+**Linux** (Ubuntu 24.04 or newer): download `inferzero-<version>-linux-x64.tar.gz` from the same release, unpack it, and
 run `./zero-launcher.sh` (a terminal menu that downloads a model and starts the headless server). It needs Intel's GPU
 runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). A `Dockerfile`, a `compose.yaml` (run
 on Unraid with an Arc B580 and with Arc Pro B50s) and a Kubernetes file (not tested yet) are in [docker/](docker).
 
 On Windows:
 
-1. Download `prometheus-<version>-win64.zip` (9 MB) from the
+1. Download `inferzero-<version>-win64.zip` (9 MB) from the
    **[latest release](https://github.com/rizagp/inferzero/releases/latest)** and unpack it anywhere.
 2. Double-click `zero-launcher.cmd` (Windows may ask once: "More info", "Run anyway").
    Packages released before the rename (up to 2026.11.10.3) are named `arcinferzero-<version>-win64.zip` and start
@@ -122,7 +120,7 @@ about 60 % of that speed then (74.8 tok/s at 3.5K); later speedups of that mode 
 <details>
 <summary><b>Against llama.cpp</b>: the same files on the same laptop (2026-10-25)</summary>
 
-| | prometheus | llama.cpp Vulkan | llama.cpp SYCL |
+| | inferzero | llama.cpp Vulkan | llama.cpp SYCL |
 |---|---|---|---|
 | Qwen3.5 4B, 2K prompt | **911 tok/s** | 242 | 337 |
 | Qwen3.8 27B, 2K prompt | **113 tok/s** | 23 | 25 |
@@ -130,7 +128,7 @@ about 60 % of that speed then (74.8 tok/s at 3.5K); later speedups of that mode 
 | Qwen3.8 27B, generation after that prompt | **3.7 tok/s** | 2.1 | 1.1 |
 | Perplexity, Qwen3.5 4B / 9B / 27B (lower is better) | **6.056 / 5.417 / 4.274** | 6.141 / 5.499 / 4.311 | 6.138 / 5.497 / 4.310 |
 
-On the Arc Pro B70 (December), prometheus is ahead on the 27B and behind on Qwen4 35B-A3B: see the results page.
+On the Arc Pro B70 (December), inferzero is ahead on the 27B and behind on Qwen4 35B-A3B: see the results page.
 
 </details>
 
@@ -231,7 +229,7 @@ model's details: [docs/models.md](docs/models.md).
 
 ## The engine
 
-**prometheus** (`zero/`, `bin\serverz.exe`, `bin\runz.exe`) runs OpenCL-compiled kernels through **Level
+**inferzero** (`zero/`, `bin\serverz.exe`, `bin\runz.exe`) runs OpenCL-compiled kernels through **Level
 Zero**. It streams mixture-of-experts weights from the SSD (only the experts in use stay in GPU memory; the next
 layer's missing experts are read while the GPU computes the current one), and drafts with the MTP block, a DFlash2
 drafter or both. The automatic context gives the 35B and Flash Next 131,072 tokens, Gemma 4 26B 90K-131K. On GPUs
@@ -280,13 +278,13 @@ its failsafes: [docs/multi-gpu.md](docs/multi-gpu.md).
 ## Support the project
 
 **Support this project so the code can run on real hardware, to make development faster and more accurate.**
-prometheus is built by one person on one laptop; today the speed work on discrete cards (B60, B70, A770) and the
+inferzero is built by one person on one laptop; today the speed work on discrete cards (B60, B70, A770) and the
 iGPUs with XMX (B390, 140V, 140T) is measured only by the users who own them, so every change waits for someone's
 run. Sponsorship buys test hardware, so each change can be measured and checked before it reaches you.
 
 > ### 🎯 Goal 1: a discrete Arc test bench ($350 a month)
 >
-> **An Arc Pro B60 (24 GB) and a USB4 enclosure.** The card most prometheus users on discrete Arc run: tuned on it, a
+> **An Arc Pro B60 (24 GB) and a USB4 enclosure.** The card most inferzero users on discrete Arc run: tuned on it, a
 > change reaches B60 and B580 owners (the same chip) the same day, instead of after days of owners' test runs, and
 > its 24 GB fits the larger models whole. Three to four months at the goal pays for it; the receipt is posted in
 > [the sponsoring issue](https://github.com/rizagp/inferzero/issues/149).
@@ -297,17 +295,17 @@ run. Sponsorship buys test hardware, so each change can be measured and checked 
 > **[❤ Sponsor on GitHub](https://github.com/sponsors/rizagp)**
 
 **Can you lend a card?** If you work at Intel or an Arc card maker and can lend a Pro B70 (or a B60 before goal 1 is
-reached), the bench would cover the cards most prometheus users run: please [open an issue](https://github.com/rizagp/inferzero/issues/new) or
+reached), the bench would cover the cards most inferzero users run: please [open an issue](https://github.com/rizagp/inferzero/issues/new) or
 get in touch through the sponsor page.
 
 Other ways to help: the website's [Help out page](https://rizagp.github.io/inferzero/help.html#sponsor).
 
 ## License
 
-prometheus is licensed under the [Apache License 2.0](LICENSE).
+inferzero is licensed under the [Apache License 2.0](LICENSE).
 
 IQ codebook tables and Unicode category tables are generated from ggml / llama.cpp sources (MIT License).
 `third_party/` contains minja (MIT) and nlohmann/json (MIT).
 
-prometheus is an independent project, not made or endorsed by Intel. Intel, the Intel logo and Arc are trademarks of
+inferzero is an independent project, not made or endorsed by Intel. Intel, the Intel logo and Arc are trademarks of
 Intel Corporation or its subsidiaries.

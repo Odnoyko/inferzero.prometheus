@@ -1,8 +1,8 @@
-# prometheus
+# inferzero (A770 fork)
 
 A fork of [inferzero](https://github.com/rizagp/inferzero) (rizagp, Apache-2.0): a from-scratch local LLM inference
 engine in C++ on Level Zero, loading GGUF files directly and serving an OpenAI-, Anthropic- and Ollama-compatible API.
-prometheus keeps upstream's engine and adds a patch set for one machine: **an Intel Arc A770 16 GB** (Alchemist).
+This fork keeps upstream's engine and adds a patch set for one machine: **an Intel Arc A770 16 GB** (Alchemist).
 Upstream's own README, with its feature list and numbers, is kept in [docs/UPSTREAM-README.md](docs/UPSTREAM-README.md).
 
 ## The web interface
@@ -34,7 +34,7 @@ can be imported or downloaded as JSON. The pages are a layer over the old page (
 
 ## Hardware support: read this first
 
-**I develop and test prometheus on my own hardware only, and that is all I support.**
+**I develop and test this fork on my own hardware only, and that is all I support.**
 
 | | |
 |---|---|
@@ -143,9 +143,8 @@ bin/serverz --model <file.gguf> --ctx 122880 --mtp --draft mtp --mtp-drafts 4 --
 Install notes, switches and the HTTP API are in upstream's [docs/install.md](docs/install.md) and
 [USAGE.md](USAGE.md); read them with the hardware limits above in mind.
 
-- Data folder: `~/.prometheus` (kernel cache, packages, logs); `ARC_DATA_DIR` overrides it. Upstream's `~/.inferzero`
-  is not read or moved.
-- Environment variables are `PROMETHEUS_*`; the `ARC_*` switches and the `inferzero.*` keys inside GGUF packages are
+- Data folder: `~/.inferzero` (kernel cache, packages, logs), as upstream; `ARC_DATA_DIR` overrides it.
+- Environment variables are `INFERZERO_*`, as upstream; the `ARC_*` switches and the `inferzero.*` keys inside GGUF packages are
   unchanged, so existing packages still load.
 - Links to releases, issues and sponsorship in upstream docs point to upstream, not to this fork.
 

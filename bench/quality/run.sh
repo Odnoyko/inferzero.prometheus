@@ -8,7 +8,7 @@
 set -eu
 MODE=${1:?normal or flash}; PORT=${PORT:-8101}; HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 : "${MODEL:?set MODEL to the first .gguf shard of Qwen4-35B-A3B-UD-IQ2_XXS}"
-[ -e "${ARC_DATA_DIR:-$HOME/.prometheus}/gpu_hang.txt" ] && { echo "GPU hang marker present, not starting (docs/gpu-failsafe.md)"; exit 1; }
+[ -e "${ARC_DATA_DIR:-$HOME/.inferzero}/gpu_hang.txt" ] && { echo "GPU hang marker present, not starting (docs/gpu-failsafe.md)"; exit 1; }
 case "$MODE" in
   normal) ENVV="ARC_HC_Q4_UP=0 ARC_HC_EXACT4=1 ARC_PRECISE_MT=1 ARC_IQ_DOWN=1 ARC_FULL_POOL=1 ARC_ATTN_PLAN=vb=1 ARC_HC_SG=1 ARC_PROMPT_LAYERS=1";;
   flash)  ENVV="ARC_FN_PRECISE=0 ARC_H8=1 ARC_HC_Q4_UP=1 ARC_IQ_DOWN=1 ARC_FULL_POOL=1 ARC_HC_SG=1 ARC_PROMPT_LAYERS=1";;
