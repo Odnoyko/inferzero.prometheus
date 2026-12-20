@@ -55,8 +55,9 @@
         for (const Json& t : offered.items()) known = known || t["function"]["name"].str(t["name"].str()) == fname;
         if (!known) fname.clear();
       }
-      // (Inkling 2: not forced yet; its call is a message of its own, src/chat_inkling.h)
-      if (!ink_ && offered.is_array() && offered.size() && (tc.str() == "required" || !fname.empty() ||
+      // (Inkling 2, Muse Glimmer: not forced yet; their call is a message of its own, src/chat_inkling.h and
+      //  src/chat_glimmer.h)
+      if (!ink_ && !glim_ && offered.is_array() && offered.size() && (tc.str() == "required" || !fname.empty() ||
                                               !tc["function"]["name"].str(tc["name"].str()).empty())) {
         force_tool_on = true;
         force_tool = gemma_ ? "<|tool_call>call:" + (fname.empty() ? std::string() : fname + "{")
@@ -89,8 +90,8 @@
       const char* e = getenv("ARC_TOOL_CONSTRAINT");
       if (input.constrain_tools && offered.is_array() && offered.size() && !no_calls && !(e && std::string(e) == "0")) {
         if (gemma_) tcc = std::make_unique<tcon::GemmaCall>(offered);
-        // Inkling 2 and DeepSeek have no tool constraint yet.
-        else if (!ink_ && !ds41_) tcc = std::make_unique<tcon::QwenCall>(offered);
+        // Inkling 2, DeepSeek and Muse Glimmer have no tool constraint yet.
+        else if (!ink_ && !ds41_ && !glim_) tcc = std::make_unique<tcon::QwenCall>(offered);
         if (tcc && tcc->empty()) tcc.reset();
       }
       // (a tool's parameters keep what cannot be enforced, format "uri" and the like, since harnesses send them: not
@@ -189,12 +190,15 @@
     } catch (const std::exception& e) {
       return rs.send(400, "application/json", err(std::string("media: ") + e.what()).dump());
     }
+    // (an image or audio in a system message moved the rows after it: its end is looked for in the tokens, as before)
+    for (const auto& s2 : spans)
+      if (s2.start < input.sys_tokens) input.sys_tokens = 0;
     if (P.empty()) return rs.send(400, "application/json", err("the prompt is empty (no tokens)").dump());
     if (!prompt_fits(P.size())) return overflow(rs, P.size());
     if (max_tokens <= 0 || (int)P.size() + max_tokens > eng_.ctx) max_tokens = eng_.ctx - (int)P.size();
 
     if (!lock.owns_lock()) acquire(lock);
-    const int my_slot = claim_slot(lock, P);
+    const int my_slot = claim_slot(lock, P, input.sys_tokens);
     struct SlotFree {  // (the lock is still held when this runs: declared after it)
       Server& s;
       int k;
@@ -215,7 +219,7 @@
     const auto t_prompt = clk::now();
     // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation
     // of a client (Pi: its system prompt and tool list, ~4K tokens) shares it
-    const size_t sys_cut = system_end(P);
+    const size_t sys_cut = system_end(P, input.sys_tokens);
     // ("cache_prompt": false, llama.cpp's request option, e.g. for benchmarks: the whole prompt evaluated; no cached
     //  prefix, saved conversation or prefix file is used, and this slot's state and snapshots are dropped first.
     //  Before, it was ignored and a repeated prompt came back from the cache: a user's report, 2026-11-11)
@@ -412,7 +416,7 @@
     static const bool passes = getenv("ARC_MEDIA_PASSES") != nullptr;
     const bool inline_media = !passes && !spans.empty() && eng_.media_inline_ok() && qvision_ &&
                               std::all_of(spans.begin(), spans.end(), [&](const ImgSpan& s2) {
-                                return s2.causal && (s2.gw > 0 || ink_) &&
+                                return s2.causal && (s2.gw > 0 || ink_ || glim_) &&
                                        (int)(s2.embd->size() / s2.n) == eng_.hp.n_embd;
                               });
     if (inline_media) {
@@ -436,7 +440,7 @@
     }
     auto feed = [&](size_t upto) {
       if (inline_media && done < upto) {
-        eng_.set_media(P.data(), P.size(), &media_rows, ink_ ? nullptr : &media_pos);
+        eng_.set_media(P.data(), P.size(), &media_rows, ink_ || glim_ ? nullptr : &media_pos);
         struct Clear { Engine& e; ~Clear() { e.clear_media(); } } clear{eng_};
         const bool ok = feed_tokens(upto);
         eng_.rope_shift = shift_at(done);
@@ -478,7 +482,9 @@
     bool ok = true;  // the prompt was processed up to where the stage aimed
     if (sys_cut > done && sys_cut < gen_cut) {
       ok = feed(sys_cut);
-      if (ok && !rings_) eng_.snapshot_host();  // (ring models resume anywhere in their cache: rewind())
+      // (Gemma 4's rings resume anywhere in their cache, rewind(); the shared attention's, Muse Glimmer, also from a
+      //  host snapshot carrying their window, once the rings have moved past the system prompt's)
+      if (ok && (!rings_ || eng_.att_rings())) eng_.snapshot_host();
       if (ok) save_prefix(P, sys_cut, folder);
     }
     // prompt checkpoints (#147): a DeltaNet hybrid resumes only where its recurrent states were kept, so a request
@@ -492,8 +498,9 @@
     // with media (the token path only) or layer-major just in time (each piece would read every matrix again);
     // w8_jit_chunked (ARC_W8_RESIDENT=0) takes them: its pieces are the chunks below, the same forwards as without
     // the checkpoints, so the snapshots cost nothing extra there
-    if (ok && !client_gone() && !rings_ && spans.empty() && (eng_.w8_resident || eng_.w8_jit_chunked) &&
-        eng_.ckpt_cap() > 0) {
+    // (ring models: the shared attention's, Muse Glimmer, whose checkpoints carry the window; Gemma 4's none)
+    if (ok && !client_gone() && (!rings_ || eng_.att_rings()) && spans.empty() &&
+        (eng_.w8_resident || eng_.w8_jit_chunked) && eng_.ckpt_cap() > 0) {
       const size_t mc = (size_t)std::max(1, eng_.max_chunk);
       grid.lim = P.size();
       if (turn_cut > done && turn_cut < gen_cut) grid.lim = turn_cut;
@@ -540,6 +547,8 @@
       parser_p = std::make_unique<gemma4::OutputParser>(in_thought, tools);
     }
     else if (ink_) parser_p = std::make_unique<inkling::OutputParser>();  // (Inkling 2: src/chat_inkling.h)
+    // (Muse Glimmer, src/chat_glimmer.h: with thinking off the prompt opened the answer, a message to=user)
+    else if (glim_) parser_p = std::make_unique<glimmer::OutputParser>(co.enable_thinking ? "" : "user", tools);
     else if (ds41_) parser_p = std::make_unique<deepseek::OutputParser>(co.enable_thinking);
     else parser_p = std::make_unique<chat::OutputParser>(co.enable_thinking, tools);
     chat::OutputParserBase& parser = *parser_p;
@@ -649,11 +658,18 @@
       rs.sse_event(chunk(id, created, d0, Json()).dump());
     }
     // (Qwen4, DeepSeek-V4.1: "</think>" alone, as their formats write a closed reasoning: no newlines around it)
+    // (Muse Glimmer: the reasoning message ended, one to the user opened)
     const std::vector<int> close_think = tok_.encode(gemma_ ? "<channel|>" : ink_ ? "<|end_message|><|message_model|><|content_text|>"
+                                                     : glim_ ? "<|eom|><|start|>assistant to=user<|message|>"
                                                      : q4_ || ds41_ ? "</think>" : "\n</think>\n\n", true);
     bool in_think = co.enable_thinking;
     int think_n = 0;
     std::vector<int> forced;  // tokens to emit instead of sampling (budget-forced end of reasoning)
+    // (the reasoning closed by the server: the answer's first tokens, during which a stop is refused while the answer
+    //  holds nothing but blanks, chat::refuse_early_stop; think_at: where that answer starts in text)
+    static constexpr int kAnswerGuard = 64;
+    int ans_guard = 0;
+    size_t think_at = std::string::npos;
     // Speculative decoding with the MTP block: after a token is chosen, the block drafts the following one and the
     // model processes both in one pass. The next token is still sampled from the model's own distribution; the
     // draft is kept only if it is exactly that token, so the output distribution is unchanged.
@@ -732,9 +748,11 @@
       //  stray "ctlsc" before </think>: the model's 4.4% raised to ~17%) was undone the same day: the 35B then circled
       //  in short lines ("(Done).", "<br>", indented) without closing its reasoning, twice in one chat)
       sampler.set_presence_penalty(in_think ? think_pp : sp.presence_penalty);
+      bool took_forced = false;  // (t is one of the forced tokens, not drawn)
       if (!forced.empty()) {
         t = forced.front();
         forced.erase(forced.begin());
+        took_forced = true;
       } else {
         if (crow >= 0) {  // (the compacted row: the same values set)
           for (int nt : {no_call_tok, no_call_tok2})
@@ -753,6 +771,7 @@
         if (!forced.empty()) {
           t = forced.front();
           forced.erase(forced.begin());
+          took_forced = true;
         } else if (tcc && call_from != std::string::npos && (gemma_ || answering)) {  // (Qwen calls only after reasoning)
           // inside a tool call: a token that keeps the call valid. As the JSON output (#145, 2026-12-10, llama.cpp's
           // order): the whole chain's draw, then one test of the drawn token; the allowed tokens' draw only when it
@@ -897,7 +916,7 @@
       }
       // (a Qwen model that ends its answer inside the reasoning, with no call there that counts (chat::calls_at_end):
       //  the reasoning is closed once, as at the end of the thinking budget, and the model goes on to its answer)
-      if (in_think && !gemma_ && !ink_ && !ds41_ && forced.empty() &&
+      if (in_think && !gemma_ && !ink_ && !ds41_ && !glim_ && forced.empty() &&
           std::find(stop_ids_.begin(), stop_ids_.end(), t) != stop_ids_.end() &&
           text.find(think_close_) == std::string::npos &&
           (force_tool_on || chat::calls_at_end(text, tools, true) == std::string::npos)) {
@@ -905,7 +924,24 @@
         forced = close_think;
         t = forced.front();
         forced.erase(forced.begin());
+        took_forced = true;
         in_think = false;
+        ans_guard = kAnswerGuard;
+      }
+      // (#215: the reasoning closed by the server and nothing written after it yet: a stop is refused, the most likely
+      //  other token taken under the request's sampling)
+      if (!took_forced && ans_guard > 0 && std::find(stop_ids_.begin(), stop_ids_.end(), t) != stop_ids_.end() &&
+          chat::refuse_early_stop(ans_guard, think_at < text.size() ? text.substr(think_at) : std::string())) {
+        const int alt = sampler.sample_allowed(full_logits("the answer after a closed reasoning"), gen, [&](int k) {
+          return std::find(stop_ids_.begin(), stop_ids_.end(), k) == stop_ids_.end();
+        });
+        if (alt >= 0) {
+          static std::atomic<bool> said{false};
+          if (!said.exchange(true))
+            LOG_INF("[%s] a stop right after the closed reasoning: refused, the answer goes on (said once)\n",
+                    id.c_str());
+          t = alt;
+        }
       }
       if (want_lp && std::find(stop_ids_.begin(), stop_ids_.end(), t) == stop_ids_.end()) {
         Json e = lp_entry(t, logits);
@@ -915,13 +951,17 @@
       if (in_think) {
         // (Inkling 2: a thinking message may be followed by a call alone, no text message: its call ends the reasoning
         //  too, else a thinking budget forced the text message's header into the call's JSON)
-        if (text.find(think_close_) != std::string::npos || (ink_ && text.find("<|content_invoke_tool") != std::string::npos))
+        // (Muse Glimmer likewise: a message to anyone but self, a commentary or a call, ends it)
+        if (text.find(think_close_) != std::string::npos ||
+            (ink_ && text.find("<|content_invoke_tool") != std::string::npos) ||
+            (glim_ && glimmer::past_reasoning(text)))
           in_think = false;
         else if (think_budget >= 0 && ++think_n > think_budget && forced.empty()) {
           forced = close_think;  // budget exhausted: close the reasoning block and let the model answer
           t = forced.front();
           forced.erase(forced.begin());
           in_think = false;
+          ans_guard = kAnswerGuard;
         }
       }
       bool draft_ok = false;  // t is an accepted draft: already processed by the model
@@ -942,6 +982,12 @@
       gen.push_back(t);
       const size_t before = text.size();
       text += tok_.piece(t);
+      if (ans_guard > 0) {  // (the guard's answer starts after the close's last forced token; it ends at 64 tokens)
+        if (forced.empty() && think_at == std::string::npos) think_at = text.size();
+        else if (think_at != std::string::npos && --ans_guard > 0 &&
+                 !chat::refuse_early_stop(ans_guard, text.substr(think_at)))
+          ans_guard = 0;
+      }
       if (tcc) {  // the open tool call, followed piece by piece (the markers are single tokens; a little slack anyway)
         const size_t from = before > 16 ? before - 16 : 0;
         // (Qwen: a <tool_call> its reasoning writes is no call: taken as one, the answer after </think> failed the

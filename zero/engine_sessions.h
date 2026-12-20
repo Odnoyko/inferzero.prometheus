@@ -27,11 +27,17 @@
     save_layout(keep_from, hdr, segs);
     size_t n = hdr.size() * 4;
     for (const Seg& sg : segs) n += sg.n;
-    if (hsnap_.pos >= 0) {
+    if (hsnap_saved(true)) {
       for (const auto& v : hsnap_.S) n += v.size();
       if (has_mtp) n += hsnap_.h.size();
+      for (const auto& v : hsnap_.ring) n += v.size();
     }
     return n;
+  }
+  // (a host snapshot written with the conversation: one there is; a ring model's only with its window's copy, which
+  //  load_state reads after the rest)
+  bool hsnap_saved(bool host_snapshot) const {
+    return host_snapshot && hsnap_.pos >= 0 && !(att_rings() && hsnap_.ring.empty());
   }
   bool save_state(const Sink& out, int keep_from, bool host_snapshot = true) {
     if (hp.inkling) return false;  // (as saved_size)
@@ -42,10 +48,11 @@
     std::vector<Seg> segs;
     save_layout(keep_from, hdr, segs, host_snapshot);
     bool ok = out(hdr.data(), hdr.size() * 4) && segs_out(segs, out);
-    if (ok && host_snapshot && hsnap_.pos >= 0) {
+    if (ok && hsnap_saved(host_snapshot)) {
       for (const auto& v : hsnap_.S) ok = ok && out(v.data(), v.size());
       if (qsa_tail_buf_) ok = ok && out(hsnap_.qtail.data(), hsnap_.qtail.size());
       if (has_mtp) ok = ok && out(hsnap_.h.data(), hsnap_.h.size());
+      for (const auto& v : hsnap_.ring) ok = ok && out(v.data(), v.size());  // (the shared attention's window)
     }
     return ok;
   }
@@ -102,6 +109,13 @@
       if (has_mtp) {
         hsnap_.h.resize((size_t)hp.n_embd * 4);
         ok = ok && get(f, hsnap_.h.data(), hsnap_.h.size());
+      }
+      if (att_rings()) {  // (the shared attention's window, as att_take copied it: one vector per KV range)
+        std::vector<int> unit;
+        const auto segs = att_segs(hpos, true, &unit);
+        hsnap_.ring.assign(unit.empty() ? 0 : unit.back() + 1, {});
+        for (size_t i = 0; i < segs.size(); ++i) hsnap_.ring[unit[i]].resize(hsnap_.ring[unit[i]].size() + segs[i].n);
+        for (size_t u = 0; u < hsnap_.ring.size() && ok; ++u) ok = get(f, hsnap_.ring[u].data(), hsnap_.ring[u].size());
       }
     }
     if (!ok) {
@@ -216,7 +230,8 @@
     std::vector<uint8_t> h;
     std::vector<std::vector<uint8_t>> ds;  // DeepSeek-V4.1 (ds_save)
     std::vector<int> dsh;
-    std::vector<std::vector<uint8_t>> ring;  // Inkling 2: the sliding rings' window before pos (ink_ring_segs)
+    std::vector<std::vector<uint8_t>> ring;  // the sliding rings' window before pos: Inkling 2 (ink_ring_segs), the
+                                             // shared attention's (att_take, Muse Glimmer)
     int ink_dcn = 0;
   };
   HostSnap hsnap_;
@@ -363,9 +378,15 @@
   // device ranges of a saved state, in stream order: per KV layer and kv head K, V, K scales, V scales (blocks
   // [b0, b1) at their ring slots), the DeltaNet states, the GPU snapshots that hold a position, the MTP hidden state
   // (kv_only: the KV layers' ranges alone, att_segs)
+  // (units: each KV range's piece in position order, the same for any ring size; att_take gathers by it)
   std::vector<Seg> state_segs(const std::vector<KvGeom>& kl, const std::vector<std::pair<int, int>>& br,
-                              const std::vector<int>& sp, bool kv_only = false) {
+                              const std::vector<int>& sp, bool kv_only = false, std::vector<int>* units = nullptr) {
     std::vector<Seg> v;
+    int u = 0;
+    auto put = [&](Seg s) {
+      v.push_back(s);
+      if (units) units->push_back(u);
+    };
     for (size_t i = 0; i < kl.size(); ++i) {
       const KvGeom& k = kl[i];
       const int nbc = k.cap / 16, b0 = br[i].first, n = br[i].second - br[i].first, s0 = b0 % nbc;
@@ -376,16 +397,18 @@
           // (ARC_KV_V4R: a V block is 8 bytes a dim, half of K's)
           const size_t unit = t < 2 ? (size_t)(t == 1 && kv_v4r() ? 8 : 16) * k.hd : (size_t)k.sb * 16 * 4;
           const size_t base = (size_t)g * nbc;
-          if (first > 0) v.push_back({b, (base + s0) * unit, (size_t)first * unit});
-          if (n > first) v.push_back({b, base * unit, (size_t)(n - first) * unit});
+          if (first > 0) put({b, (base + s0) * unit, (size_t)first * unit});
+          if (n > first) put({b, base * unit, (size_t)(n - first) * unit});
+          ++u;
         }
       if (frows_)  // (the float K / V rows attn_fa_g reads, [kv head][cap][hd], the same 16-row blocks)
         for (int g = 0; g < k.nkv; ++g)
           for (int t = 0; t < 2; ++t) {
             const size_t unit = (size_t)16 * k.hd * (t == 0 ? kc_bytes() : 2), base = (size_t)g * nbc;
             cl_mem b = t == 0 ? k.L->kc : k.L->vc;
-            if (first > 0) v.push_back({b, (base + s0) * unit, (size_t)first * unit});
-            if (n > first) v.push_back({b, base * unit, (size_t)(n - first) * unit});
+            if (first > 0) put({b, (base + s0) * unit, (size_t)first * unit});
+            if (n > first) put({b, base * unit, (size_t)(n - first) * unit});
+            ++u;
           }
     }
     if (kv_only) return v;
@@ -444,7 +467,7 @@
     for (const Snap& sn : snaps_) sp.push_back(sn.pos);
     hdr.push_back((int)sp.size());
     hdr.insert(hdr.end(), sp.begin(), sp.end());
-    hdr.push_back(host_snapshot ? hsnap_.pos : -1);
+    hdr.push_back(hsnap_saved(host_snapshot) ? hsnap_.pos : -1);
     segs = state_segs(kl, br, sp);
   }
   // device ranges -> sink / stream -> device ranges, through a host buffer of up to 256 MB: non-blocking copies, one
@@ -497,6 +520,7 @@
   std::vector<cl_program> progs_;  // released with the engine
   std::unique_ptr<XCache> xc_;     // streamed experts (null: experts on the GPU, as in the former OpenCL engine)
   size_t xroom_ = 0;               // (expert_room_bytes: the staging and margin the automatic cache size left beside it)
+  size_t xfloor_ = 0;              // (expert_floor: the expert cache's floor and margin a dry load counted, one GPU)
   double w8_plan_bytes_ = 0;       // (w8_resident_bytes: plan_weights' decoded copy of the layer matrices)
   bool stream_ = false;            // experts streamed (also set in dry runs, where xc_ stays null)
   uint64_t stream_bytes_ = 0;      // all routed experts in the GPU form
@@ -619,8 +643,19 @@
       LOG_WRN("inferzero: the tight plan's KV estimate %.3f GiB against %.3f GiB allocated (%+.1f %%): plan_tight's copy "
               "of the load's rules has drifted (please report)\n", kv_est_tight_ / 1073741824.0, real / 1073741824.0, 100 * d);
   }
+  // A tight model's prompt chunk: 4096 on a discrete card of 11 GiB or more, as the dense rule gives the others there
+  // (engine.h, res_long), and --ctx auto takes the context the card's memory leaves at that chunk ("set chunk to 4096,
+  // auto fits what's vram left unless user override", the user, 2026-12-20; --chunk N is the override). It was 1024
+  // there too, for a longer context: Muse Glimmer at 1,048,576 tokens on a B60, the 27B on a B580. Else 1024.
+  // The chunk gives way to the weights, not they to it: where 4096 would put more of them in RAM than 1024 at this
+  // context (each token reads them over PCIe), plan_tight takes 1024 (tight_chunk_), and --ctx auto lowers the context
+  // until 4096 needs none of that (tools/server_catalog.h, auto_ctx); a 16 GB card's Glimmer, whose weights leave no
+  // room for 4096 at any context, keeps 1024 and its 24,576 tokens
+  int tight_chunk_default() const { return !zrt::integrated() && zrt::D().global_mem >= (11ull << 30) ? 4096 : 1024; }
+  int tight_chunk_ = 1024;  // (plan_tight's: tight_chunk_default(), or 1024 where 4096 would cost weights in RAM)
   void plan_tight() {
     small_plan_ = false;
+    tight_chunk_ = tight_chunk_default();
     host_plan_ = {};
     small_chunk_ = 512, small_seg_ = 8192;
     if (opt.tp_size > 1 || hp.moe || stream_) return;
@@ -678,7 +713,8 @@
     const bool q2_est = hp.gemma || (hp.hc && fn_precise());  // (q2_init's q2_, which runs after this)
     const bool frows_est = (q2_est && hp.gemma) || hp.qwen3;
     const bool att8_est = q2_est && hp.gemma && hp.n_ple > 0 && !(getenv("ARC_G4_ATT8") && atoi(getenv("ARC_G4_ATT8")) == 0);
-    const int ch_est = opt.chunk > 0 ? (std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128 : 1024;  // (the tight chunk)
+    // (the tight chunk; 1024 below where 4096 would cost weights in RAM, which kv_est then reads)
+    int ch_est = opt.chunk > 0 ? (std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128 : tight_chunk_;
     auto kv_est = [&](double c, bool exact = false) {
       double n = 0;
       const int ci = (int)std::min(c, 1e9);
@@ -688,12 +724,20 @@
         const bool sw = hp.swa_rings && il < (int)hp.swa.size() && hp.swa[il];
         const int nkv = il < (int)hp.kv_heads.size() && hp.kv_heads[il] > 0 ? hp.kv_heads[il] : hp.n_head_kv;
         const int hd = hp.swa_rings ? (sw ? hp.hd_swa : hp.hd_full) : hp.head_dim;
+        // (the shared attention plan's rings, Muse Glimmer's sliding layers: the window and a chunk's rows, as att_cap
+        //  allocates them (the tight chunk here). They were counted at the whole context: a B60's Glimmer at --ctx
+        //  auto's 1,048,576 tokens put 7.92 GiB of its weights in RAM (as much as the RAM allowed) where none were
+        //  needed, 2026-12-20. The old rule's form as Gemma 4's: the window and 2,048)
+        const gemm::AttnLayer al = hp.swa_rings ? gemm::AttnLayer{} : attn_layer(il);
         if (!exact) {
-          n += (sw ? std::min(c, (double)hp.n_swa + 2048) : c) * nkv * (hd * 6.0);
+          n += (sw ? std::min(c, (double)hp.n_swa + 2048) : al.ring ? std::min(c, (double)al.window + 2048) : c) * nkv *
+               (hd * 6.0);
           continue;
         }
         if (!hp.swa_rings) {
-          n += std::ceil(c / 16) * 16 * nkv * (double)kv_pos_bytes();
+          const double rows = std::ceil(c / 16) * 16;
+          n += (al.ring ? std::min(rows, (double)((al.window + ch_est + 15) / 16 * 16)) : rows) * nkv *
+               (double)kv_pos_bytes();
           continue;
         }
         const bool i8 = !q2_est || (opt.mtp && (il == g4_kv_layer(hp.n_layer - 2) || il == g4_kv_layer(hp.n_layer - 1))) ||
@@ -728,8 +772,10 @@
     //  smaller one below)
     auto room_for = [&](double ch_in, double seg_cap, bool quiet) {
       if (!disc) return keep_old;
-      // (the chunk the tight model gets: 1024, or the one asked)
-      const double ch = ch_in > 0 ? ch_in : opt.chunk > 0 ? (double)((std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128) : 1024.0;
+      // (the chunk the tight model gets: tight_chunk_, or the one asked)
+      const double ch = ch_in > 0 ? ch_in
+                      : opt.chunk > 0 ? (double)((std::max(opt.chunk, opt.min_chunk) + 127) / 128 * 128)
+                                      : (double)tight_chunk_;
       // (the just-in-time staging: one W8 copy per matrix role, each the size of that role's largest matrix)
       std::map<std::string, double> role_max;
       for (const GgufTensor& t : f_.tensors)
@@ -829,12 +875,24 @@
       const double per_byte = host_cpu_on() && total > 0 ? 1.0 + cpu_copy / total : 1.0;
       host_plan_ = host_want(total - (budget - keep), per_byte, 4.0 * GiB, (double)plat::ram_available());
       want = host_plan_.want;
+      // (4096-token chunks that put weights in RAM: 1024, as before 2026-12-20, whose smaller room keeps more of them
+      //  on the card. Not compared by the weights in RAM: those are capped by the RAM, so a B580's Glimmer had as many
+      //  at either chunk and its plan went past the card at 4096)
+      if (want > 0 && tight_chunk_ > 1024 && keep == keep_auto && opt.chunk <= 0) {
+        tight_chunk_ = ch_est = 1024;
+        host_plan_ = host_want(total - (budget - room_for(0, 16384.0, true)), per_byte, 4.0 * GiB,
+                               (double)plat::ram_available());
+        want = host_plan_.want;
+        kv_est_tight_ = kv_est(ctx, true);  // (the rings at the smaller chunk)
+      }
       // (a small spill, at most 0.5 GiB, where 512-token chunks and an 8K residual segment leave room for every weight:
       //  those instead. Weights in RAM cost every token (skipzx-lab's A770, the 27B at 92K, #45: 0.39 GiB in RAM, 10.0
       //  tok/s against 22.4 with none), the smaller chunk ~5-10 % of the prompt. Only with the automatic room, no chunk
       //  asked; ARC_TIGHT_SMALL=0: the weights in RAM as before. The Researcher's #45 item 1, 2026-11-23)
       const char* ts = getenv("ARC_TIGHT_SMALL");
-      if (want > 0 && want <= 0.5 * GiB && keep == keep_auto && opt.chunk <= 0 && !(ts && atoi(ts) == 0)) {
+      // (not where the tight chunk is 4096: the chunk stays, the user's rule above)
+      if (want > 0 && want <= 0.5 * GiB && keep == keep_auto && opt.chunk <= 0 && tight_chunk_ < 4096 &&
+          !(ts && atoi(ts) == 0)) {
         // (two steps, the first that leaves every weight on the card: 512-token chunks and 8K segments, then 256 and
         //  4K (skipzx-lab's 27B at 92,688, #45: 0.39 GiB in RAM, the first step short; generation 10.0 tok/s against
         //  22.4 with none, so a slower prompt is the better trade). ARC_FIT_PARTS says each step's room)
@@ -875,6 +933,12 @@
       want = host_plan_.want;
     }
     if (const char* e = getenv("ARC_HOST_WEIGHTS_GB")) want = std::max(0.0, atof(e)) * GiB;  // (tests: 0 turns it off)
+    // (and weights in RAM given (the server's load takes its --ctx auto probe's, opt.host_weights_gb) or asked: 1024
+    //  as well, as the probe had; the real load kept 4096 with them and its plan went past a B580's memory)
+    if (want > 0 && tight_ && disc && tight_chunk_ > 1024 && opt.chunk <= 0) {
+      tight_chunk_ = ch_est = 1024;
+      kv_est_tight_ = kv_est(ctx, true);
+    }
     host_left_ = (size_t)want;
   }
   // MTP block and speculative-decoding state

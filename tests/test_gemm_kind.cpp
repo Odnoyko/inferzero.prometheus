@@ -74,10 +74,12 @@ int main() {
     if ((K)k != K::Xe2HPG) others = others || d((K)k, 0).vit_xmx || d((K)k, 0).vit_attn_xmx;
   def("the encoders' XMX forms: both on the B-series, no other kind",
       d(K::Xe2HPG, 1024).vit_xmx && d(K::Xe2HPG, 2048).vit_xmx && d(K::Xe2HPG, 1280).vit_attn_xmx && !others);
-  {  // (2026-12-18, release .05: the lean expert tile, H8_DENSE and MOE_GEMM_Q8's 1, the B-series with DPAS only)
+  {  // (2026-12-18, release .05: the lean expert tile, H8_DENSE and MOE_GEMM_Q8's 1, the B-series with DPAS only;
+     //  the lean tile also on Xe3-LPG since 2026-12-20)
     bool rest = false;
     for (int k = 0; k < (int)K::Count; ++k)
-      if ((K)k != K::Xe2HPG) rest = rest || d((K)k, 0).moe_lean || d((K)k, 0).h8_dense || d((K)k, 0).moe_gemm_q8 != 0;
+      if ((K)k != K::Xe2HPG)
+        rest = rest || ((K)k != K::Xe3LPG && d((K)k, 0).moe_lean) || d((K)k, 0).h8_dense || d((K)k, 0).moe_gemm_q8 != 0;
     const gemm::GpuDefaults nod = gemm::defaults_for(K::Xe2HPG, false, 2048, false);
     def("the lean expert tile, H8_DENSE and MOE_GEMM_Q8=1 by default: the B-series with DPAS, no other kind",
         d(K::Xe2HPG, 1024).moe_lean && d(K::Xe2HPG, 2048).h8_dense && d(K::Xe2HPG, 1280).moe_gemm_q8 == 1 && !rest &&
@@ -137,9 +139,10 @@ int main() {
       d(K::XeLPG, 896).ink_sg == 3 && d(K::XeLPGPlus, 1024).ink_sg == 0 && d(K::XeLP, 0).ink_sg == 0 &&
           d(K::XeHPG, 4096).ink_sg == 3 && d(K::Xe2HPG, 1280).ink_sg == 3 && d(K::Xe2HPG, 2048).ink_sg == 3 &&
           d(K::Xe3LPG, 0).ink_sg == 0);
-  def("the two-pass experts' gate / up through decode + GEMM on Xe-LPG, the 140T, Alchemist and the B-series",
+  def("the two-pass experts' gate / up through decode + GEMM on Xe-LPG, the 140T, the 140V, Alchemist, the B-series",
       d(K::XeLPG, 896).moe_q2_gemm && d(K::XeLPGPlus, 1024).moe_q2_gemm && d(K::XeHPG, 4096).moe_q2_gemm &&
-          d(K::Xe2HPG, 1280).moe_q2_gemm && !d(K::Xe3LPG, 0).moe_q2_gemm && !d(K::XeLP, 0).moe_q2_gemm);
+          d(K::Xe2HPG, 1280).moe_q2_gemm && d(K::Xe2LPG, 0).moe_q2_gemm && !d(K::Xe3LPG, 0).moe_q2_gemm &&
+          !d(K::XeLP, 0).moe_q2_gemm);
   def("the GEMV's window ahead on Alchemist's dense models, not its MoE models or the iGPUs",
       d(K::XeHPG, 4096).gemv_pf == 1 && gemm::defaults_for(K::XeHPG, true, 4096, true).gemv_pf == 0 &&
           d(K::Xe2HPG, 2048).gemv_pf == 1 && gemm::defaults_for(K::Xe2HPG, true, 2048, true).gemv_pf == 2 &&
@@ -147,6 +150,16 @@ int main() {
   def("hc_down at 128 registers on the 140T alone (2026-12-19)",
       d(K::XeLPGPlus, 1024).hc_down_grf128 && !d(K::XeLPG, 896).hc_down_grf128 && !d(K::XeHPG, 4096).hc_down_grf128 &&
           !d(K::Xe2HPG, 2048).hc_down_grf128 && !d(K::Xe3LPG, 0).hc_down_grf128 && !d(K::XeLP, 0).hc_down_grf128);
+  def("32-token tiles for f32 activations on the 140T alone (2026-12-20)",
+      d(K::XeLPGPlus, 1024).tile_tm_act32 == 32 && d(K::XeLPGPlus, 1024).tile_tm == 16 &&
+          d(K::XeLPG, 896).tile_tm_act32 == 0 && d(K::XeHPG, 4096).tile_tm_act32 == 0 &&
+          d(K::Xe2HPG, 2048).tile_tm_act32 == 0 && d(K::Xe2LPG, 0).tile_tm_act32 == 0 &&
+          d(K::Xe3LPG, 0).tile_tm_act32 == 0 && d(K::XeLP, 0).tile_tm_act32 == 0);
+
+  def("a verification pass's GDN gates fused on Alchemist and the 140T (2026-12-20)",
+      d(K::XeHPG, 4096).gdn_spec_fuse && d(K::XeLPGPlus, 1024).gdn_spec_fuse && !d(K::XeLPG, 896).gdn_spec_fuse &&
+          !d(K::Xe2HPG, 2048).gdn_spec_fuse && !d(K::Xe2LPG, 0).gdn_spec_fuse && !d(K::Xe3LPG, 0).gdn_spec_fuse &&
+          !d(K::XeLP, 0).gdn_spec_fuse);
   def("hc_up1 quantizes its rows on Xe-LPG and the B-series (2026-12-19)",
       d(K::XeLPG, 896).hc_up1_quant && d(K::Xe2HPG, 2048).hc_up1_quant && !d(K::XeLPGPlus, 1024).hc_up1_quant &&
           !d(K::XeHPG, 4096).hc_up1_quant && !d(K::Xe3LPG, 0).hc_up1_quant && !d(K::XeLP, 0).hc_up1_quant);
@@ -159,6 +172,14 @@ int main() {
           !d(K::Xe2HPG, 2048).moe_tile_ahead &&
           !d(K::XeHPG, 4096).moe_tile_ahead_gu16 && !d(K::XeHPG, 4096).moe_lean_dn2d &&
           !d(K::XeLPG, 896).moe_tile_ahead_gu16 && !d(K::XeLPG, 896).moe_lean_dn2d && !d(K::Xe3LPG, 0).moe_lean_dn2d);
+  {  // (2026-12-20: Xe3-LPG's lean expert tile, form a + b with the rows ahead, at 128 registers in every pass)
+    const gemm::GpuDefaults nod = gemm::defaults_for(K::Xe3LPG, false, 0, false);
+    def("the lean expert tile ahead at 128 registers on Xe3-LPG, the B-series' rule kept (2026-12-20)",
+        d(K::Xe3LPG, 0).moe_lean && d(K::Xe3LPG, 0).moe_tile_ahead && !d(K::Xe3LPG, 0).moe_lean_dn2d && !nod.moe_lean &&
+            gemm::moe_lean_grf128(K::Xe3LPG, true, false) && gemm::moe_lean_grf128(K::Xe3LPG, false, false) &&
+            !gemm::moe_lean_grf128(K::Xe2HPG, true, false) && gemm::moe_lean_grf128(K::Xe2HPG, false, false) &&
+            !d(K::XeHPG, 4096).moe_tile_ahead && !d(K::XeLPG, 896).moe_tile_ahead && !d(K::Xe2LPG, 0).moe_lean);
+  }
   printf(fails ? "%d FAILED\n" : "ALL OK\n", fails);
   return fails ? 1 : 0;
 }

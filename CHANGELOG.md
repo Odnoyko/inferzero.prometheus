@@ -1,6 +1,212 @@
 # Changelog
 
-## Unreleased
+## 2026-12-21: released as 2026.12.21.02
+
+- **Qwen4's one-token mixer: hc_down1 reads its weights first, opt-in** (`ARC_HC_DOWN_AHEAD=1`, off on every kind).
+  Each sub-group loads its row's weights into registers before the streams' norm and the activations, instead of
+  after their two barriers. Bit for bit. 13 % slower on the laptop; for the B-series owners to time, where hc_down1
+  runs at 38 % of bandwidth in generation.
+
+- **Qwen4's prompt mixer norm: the streams' sums in one loop, opt-in** (`ARC_HC_CNORM_ILP=1`, off on every kind).
+  `hc_cnorm` read each stream's values only after the last stream's reduction; this form reads all of them in one
+  loop, then does the same reductions. Bit for bit. No gain on the laptop, which was already at ~95 % of its
+  bandwidth there; for the B-series owners to time, where `hc_cnorm` reached 41 %.
+
+## 2026-12-21: released as 2026.12.21.01
+
+- **The expert tile's slab form, opt-in** (`ARC_MOE_W8_INLINE=2`, off on every kind). Decode + GEMM's expert tile
+  decodes its own weights a superblock at a time into local memory, every work-item decoding a 32-value block while the
+  sub-groups multiply the superblock before it, with no `decode_w8` pass; a busy expert's tiles go over 8 work-groups.
+  The logits bit for bit with the current path. Slower on the laptop's DP4a (a 4K prompt 554 against 630 tok/s); for
+  the B-series and Xe3-LPG owners to time, where the tile is faster and the decoded weights' trip through memory costs
+  more. `runz --prof` prints the tiles of 16 slots an expert (max and mean); `gemm_check --stage experts` compares
+  the form on the card.
+- **Long-prompt KL references in a compact form** (tools). `ref_forward` with `REF_ALL=1 REF_COMPACT=K` writes
+  each position's K most likely tokens and the rest's probability, the form `runz --kl-ref` already reads: ~4 KB a
+  position instead of ~1 MB, so a 3,584-token reference takes 15 MB instead of 3.5 GB. On 64 tokens at K = 512 the KL
+  read 0.00013 against the full reference's 0.00014, with the same top tokens. `runz --kl-ref` now also prints the
+  position of the largest KL. Used for Flash Next's check of its precise mode without the f32 alpha / beta
+  (2026-12-21, docs/before-after.md): no gain on any of three 3,584-token texts, so precise keeps them.
+
+## 2026-12-20: released as 2026.12.20.02
+
+- **The B390: the MoE models' expert products of long prompts on a leaner XMX tile.** On Xe3-LPG (Panther Lake's
+  Arc B390) the lean expert tile, with the next step's rows read ahead, is now the default, at 128 registers, as
+  n005's `pp_kit moe` measured it fastest in every section (#126): each expert matrix 23-43 % faster in the kit
+  (gate per 32 2.65 -> 1.83 ms, per 16 3.73 -> 2.18). The same results bit for bit; a start check keeps the old
+  tile on any difference. The engine's prompt speed is for B390 owners to measure. `ARC_MOE_LEAN=0` turns it off.
+
+- **Server: a reasoning the server closes is now followed by an answer (#215).** Since 2026.12.17.01 the server
+  closes the reasoning when a Qwen model stops inside it (or a thinking budget runs out), so the model can answer.
+  When the model stopped again right after that close, the reply was empty and harnesses showed it as interrupted.
+  Now a stop the model draws before writing anything visible after the close is refused (within its next 64 tokens),
+  and the most likely other token is taken instead, so the model goes on to its answer or tool call.
+
+- **Switching the command list's order at a model load cannot stop the load any more.** When `ARC_ZE_UNORDERED=1`
+  meets a change of `ARC_BATCH` at load (#246), the new list is now made before the old one goes, and a wait for the
+  GPU's work that fails or a list that cannot be made keeps the current list (its order already safe) with one
+  warning, instead of an error. The logits are the same bit for bit with the switches unset, `ARC_BATCH=64`,
+  `ARC_ZE_UNORDERED=1` and both (Qwen3.5 4B on the laptop).
+
+- **`ARC_ZE_UNORDERED=1` (off by default) now works with recorded command lists (`ARC_BATCH`)** (lact-lab, #246,
+  #234). Before, the switch turned the recorded lists off; now the launch groups go inside them, with the immediate
+  list kept in order while batching. Two A770s, Windows, A B B A with the switch on: Qwen3.5 9B +1.7 % generation
+  (+2.2 % with MTP), Qwen3.8 27B +5.9 % (+6.1 % with MTP), Qwen4 fast +2.9 % on one card and +1.3 to +2.3 % on two.
+  A B390 measured groups inside recorded lists 9.3 % faster a layer (`order_probe`, #126). The logits are the same bit
+  for bit with it off and on. When a model load would switch the list's order while work is still running, it
+  waits for that work, or keeps the order and says so once; it never stops the load.
+
+- **Faster expert weight decoding for long prompts, every MoE model, both modes, the same results.** The step that
+  unpacks a prompt chunk's expert weights for their GEMM (`decode_w8`, its local-memory form) now copies them in
+  16-byte pieces instead of 4-byte ones. The laptop's 125H, Qwen4 fast, a 4K prompt: the IQ4_XS gate / up decode
+  708 -> 524 ms (-26 %, from ~63 % to ~85 % of the memory bandwidth). The logits are the same bit for bit (Qwen4 fast
+  and precise, Qwen3.6 35B, Inkling 2).
+
+- **The Arc 140V: Qwen4's precise prompt 14.7 % faster.** Its two-pass expert products (Qwen4 and Flash Next in
+  precise mode, prompt chunks of 1,280 tokens or more) now go through decode + GEMM on XMX by default, as on the
+  laptop iGPUs, the 140T, Alchemist and the B-series: a1ex4's 140V (#128), Qwen4 UD-IQ4_XS precise, 4,096-token
+  prompt 290.8 -> 333.6 tok/s. The same results bit for bit. `ARC_MOE_Q2_GEMM=0` turns it off.
+
+- **The start-up XMX speed check on iGPUs with XMX warms the GPU first.** On a GPU that had not clocked up yet, both
+  kernels timed slow and DP4a could win; the whole run, or a server's whole life, then ran the prompt products on
+  DP4a (a1ex4's 140V, 3 starts in 89: the prompt 15 % slower). Now both kernels run untimed for 150 ms or more, then
+  two timed passes; each kernel's best decides, and the log line shows both passes. About 0.3 s more at start-up.
+
+- **The launcher: `-Vision off` and `-NoMtp` work on a model file outside the list.** `zero-server start -Model <path>` for a
+  file the model list does not have made an entry of its own, with no vision value and no variants, so `-Vision off`
+  never passed `--no-mmproj` (a projector next to the file still loaded) and `-NoMtp` still passed `--mtp`. Both now
+  count as given. A B580 user on Reddit, release 2026.12.19.05. `zero-launcher.sh` was not affected.
+
+- **Muse Glimmer reads pictures** (`zero/vision_glimmer.h`, on the shared encoder `zero/encoder.h`). Its mmproj
+  (`muse-glimmer-1.5`) is found next to the model or given with `--mmproj`; a picture becomes up to 1,024 tokens by
+  default (`--image-max-tokens` changes it; one token per 28 x 28 pixels), resized with Lanczos as llama.cpp does. The
+  encoder's 50 layers look inside 32 x 32-patch windows in three layers of four and at the whole picture in the
+  others; the shared layers now take each layer's own windows. Its products run on the int8 GEMM in two passes, as
+  for Qwen's dense models: ~2.1 GiB of GPU memory, where f16 (`ARC_VIT_Q2=0`) takes ~3.8 and answered word for word
+  the same. On a 1,200 x 900 page at 1,064 tokens the answer's KL against the f32 reference's rows over 200 tokens:
+  mean 0.0028, max 0.061, the same top token 99.5 % (f16: 0.0015 / 0.022 / 99.5 %). The server puts the rows between `<|image_start|>` and `<|image_end|>` at plain positions; the
+  language model RMS-norms them as it does its token rows. The encoder takes ~6 s for 1,064 tokens on the laptop's
+  iGPU (no XMX forms for this encoder yet). `--ctx auto` keeps room for it: on a 24 GB B70, 2.4 GiB, the context
+  655,360 tokens instead of 1,019,904 (`--mmproj -` gives the room back).
+
+- **Muse Glimmer's chat format in the server** (`src/chat_glimmer.h`). Its GGUF template is written out in C++ and
+  renders the same text as llama.cpp's Jinja engine does with the template (8 cases byte for byte: plain turns,
+  reasoning strength, escapes, tools, a tool round, a response schema). The model's addressed messages come back
+  split: its reasoning to `self` as `reasoning_content`, `commentary` and `user` as content, a tool call as
+  `tool_calls`, in streams too. `reasoning_effort` low / medium / high / xhigh sets the template's reasoning
+  strength; thinking off opens the answer directly. Tool calls are not forced or held to their schema yet. A long
+  system prompt is kept and resumed at its end, as for the other models.
+
+- **A split model with a failed GPU answers chat requests with 503 before anything streams.** With `--gpus`, once a
+  GPU's shard failed (a hang, a lost device), `/health` said 503, but a new streamed chat request still got 200 and its
+  stream started, then the shard's error came as an event ("200 213 B" in the access log, #242). Clients took that as
+  an answer. Now `/v1/chat/completions` replies 503 at once, in OpenAI's error shape (`server_error`, code
+  `gpu_failed`, restart the server), and so do `/v1/completions`, `/v1/responses`, the Anthropic `/v1/messages` and
+  Ollama's routes, each in its own error format.
+
+- **Dense models that nearly fill a card take 4,096-token prompt chunks on cards of 11 GiB or more.** They took
+  1,024 so the buffers left room for the context. Now 4,096, as on a card with room to spare, wherever that keeps every
+  weight on the card. Where it would put weights in RAM, the plan keeps 1,024. Under `--ctx auto`, the context gives
+  way a little instead: Muse Glimmer on a 24 GB B60 or B70 gets 1,019,904 tokens instead of 1,048,576; Qwen3.5 9B on a
+  12 GB B580, 184,320 instead of 204,800. A `--ctx` or `--chunk` you give is kept. The same results bit for bit
+  (chunk 1,024 against 4,096: Glimmer, the 27B). The 16 GB cards' Glimmer and 27B, the B580's Glimmer and 27B, and
+  the iGPUs plan as before. The prompt's speed at 4,096 against 1,024 on these cards is still to be measured.
+
+- **The Arc 140T's prompt products take 32-token tiles where their activations are f32.** pengsolaris's kernel kit
+  (#127, Qwen4 UD-Q4_K_XL, 4,096-token chunks) timed the 32-token form of the DP4a tile 7-12 % faster than the 16-token
+  default on the big products (`gemm_qkv`, `gemm_q`, `gemm_z`, `gemm_ssm_out`, `gemm_o`), with the same results:
+  ~180 ms of a 12.9 s pass, about 1.4 % of the prompt. The small products came out about even. Other GPUs and the
+  140T's own XMX preset (Qwen dense models) are unchanged; `ARC_GEMM_TM` still decides when set.
+
+- **Faster generation with MTP on Alchemist (A770 / A750 / A580) and the Arc 140T: `ARC_GDN_SPEC_FUSE` is on by default
+  there.**
+  lact-lab's change (#223): a verification pass's DeltaNet layers make their gates in the same kernel as a plain token,
+  and write their rows where a rejected draft is rebuilt from, so the pass has no copies back and fewer launches. On
+  lact-lab's A770s (Windows), generation with MTP: Qwen3.5 9B code 77.3 -> 91.7 tok/s, the 27B 42.1 -> 48.4, two A770s
+  Qwen4 35B fast 64.8 -> 80.3 and Tiel-Coder 35B 80.0 -> 100.7 (+15 to +31 %), the same logits on eight setups. On a
+  140T (pengsolaris, #127), Qwen4 35B precise 19.0 -> 20.2 tok/s (+6.3 %), the same output. Other
+  GPUs keep it off until their owners have timed it (#125, #131); `ARC_GDN_SPEC_FUSE=1` turns it on anywhere, `=0` off.
+
+- **`runz --kernel-kit` refuses on discrete cards for now.** It hung every B-series card it ran on (two B70s on Linux,
+  a B70 on Windows, a B580 with a GPU page fault, #123), right after the load. One of its forms of the prompt's W8
+  product reads and writes past its buffers: 2 column groups were offered where a product has an odd number of
+  16-column groups, which the kernel does not allow. The kit now offers only the forms the kernel allows and names
+  each one before it runs. Until that is checked on a card, it says why and stops on discrete GPUs
+  (`ARC_KIT_DISCRETE=1` runs it, for that check); integrated GPUs, which ran it, still can.
+
+## 2026-12-20: released as 2026.12.20.01
+
+- **`serverz --plan-for` plans the RAM the cards may map** (`--plan-ram N`, default half the RAM, Windows' usual
+  "Shared GPU memory"; the line says which). It was read from the computer the plan ran on: two B60s planned on a
+  laptop got 0.0 GiB, so no expert tier in RAM. A MoE model's experts kept in RAM count against it, as on a real
+  start: Qwen4 35B at 1M tokens on one B70 32 GB with 32 GB of RAM plans 11.53 GiB of experts in RAM (14.22 before,
+  past what Windows would let the card map); two B60s with 64 GB of RAM 1.66 GiB a GPU.
+
+- **A system prompt that quotes a chat template resumes at its end.** The server keeps a long system prompt (a
+  codebase, a document) and processes only the new turn of a later request. A system message's text keeps its
+  special tokens (it is the client's own), so one quoting a template, `<|im_start|>assistant` in a document about
+  chat formats, put turn tokens inside it, and the end found by looking for them came early: every later request
+  processed again the system prompt's text after the quote. The end now comes from the renderer: the system
+  messages rendered alone part from the whole prompt there. The prompt's tokens are the same. A 32,592-token
+  document (the repository's docs) on Qwen3.5 4B: a later question resumed at 32,559 tokens instead of 30,725, 0.7 s
+  instead of 4.0 s on the laptop; Qwen4 35B: 32,573 of 32,604, 1.3 s.
+
+- **Muse Glimmer keeps a conversation's start in RAM, saves conversations and takes prompt checkpoints.** The host
+  snapshot now carries the sliding-window layers' last 2,048 positions with it (written in position order, so it does
+  not depend on the ring's size), and so do saved conversations and the checkpoints inside a long prompt, ~42 MB each.
+  Restoring one gives the same logits bit for bit as the uninterrupted prompt (`runz --snap-test`, `--ckpt-check`).
+  The server takes and uses them for Glimmer as for Qwen; the resume at the system prompt's end waits for Glimmer's own
+  chat template in the server, still to do. Other models: unchanged, bit for bit.
+
+- **Heads with a logit softcap stay on the GPU** (Muse Glimmer, Gemma 4 E2B / E4B). With `ARC_HOST_CPU` or host
+  weights, their output head went to the CPU's GEMV, which has no softcap: Gemma 4 E4B's next-token KL with 1.5 GiB
+  of host weights was 1.907, Glimmer's 1.117. Now 0.00395 and 0.00194; the rest of the CPU's share is unchanged.
+  `ARC_XCPU` is untouched.
+
+- **A real long-prompt test, up to 1M tokens** (`tests\needle.ps1`). Until now the 1M-token contexts were only
+  planned: no prompt that long had run. The test builds a prompt of real text from the sources, hides coded facts at
+  spread depths (the first and last 1 % included), asks the server for each through the chat API and reports found /
+  asked per depth, the load's context and chunk, the prompt's time and speed, generation's speed at that depth and
+  the memory used. `bench\long_ctx.ps1 -Text FILE` times each depth on real text instead of `--bench-pp`'s made-up
+  tokens, which route a mixture-of-experts model to few experts.
+
+- **Muse Glimmer keeps its weights on a discrete card at long contexts.** The memory plan for a model that nearly
+  fills the card counted the keys of Glimmer's sliding-window layers at the whole context, not at their rings (the
+  window and a chunk). On one 24 GiB B60 at `--ctx auto`'s 1,048,576 tokens it put 7.92 GiB of the weights in RAM
+  (as much as the RAM allowed), read over PCIe on every token; now none (22.75 of 24 GiB). A 48 GiB card takes
+  4,096-token chunks instead of 1,024, a 16 GiB card 1,024 instead of 512 at the same 24,576 tokens. 8 and 12 GiB
+  cards get 4,096 tokens instead of 12,288 and keep 0.26 GiB fewer weights in RAM, as the 27B's plan there. The other
+  models' plans are the same line for line.
+
+- **Muse Glimmer 1.5 splits over 2 GPUs** (`--gpus 2`, the tensor split). Each GPU holds one of its 2 kv-heads with
+  its 16 q-heads (their rows of the output gate too), half the FFN's columns and half the vocabulary. The attention's
+  and the FFN's outputs are summed over the GPUs before the norms Glimmer applies to them, and each GPU keeps its own
+  sliding-window rings, snapshots and rewinds. Against an f32 reference over 256 positions (both parts on one GPU,
+  `ARC_TP_SIM=1`): KL 0.00190 on the prompt path and 0.00092 token by token, against one GPU's 0.00194 / 0.00090;
+  snapshots and rewinds bit for bit (`runz --snap-test --gpus 2`, which now runs on a split). 3 or 4 GPUs are
+  refused for now. runz prints a model's ring rows ("rings:"), and `serverz --plan-for` its chunk's line too. The
+  other models give the same results bit for bit.
+
+- **`--ctx auto` no longer picks a context that leaves a MoE model's expert cache no room; where none does, the start
+  is refused with the figures.** The context was chosen as if the expert cache could shrink to whatever was left, but
+  the load gives it at least one layer's experts, and 0.1 GiB beside it, whatever the room. On a small card next to the
+  image / audio encoders' reserve the start then loaded past the GPU's memory: Flash Next GSQ-RCO on 8 GiB came to
+  9.45 GiB at 4,096 tokens (its plan from the file's header), Qwen4 35B-A3B UD-IQ4_XS on 6 GiB to 6.93 GiB at 32,768
+  (`serverz --plan-for`). Now `--ctx auto` counts the cache at its least, so the context leaves it room. Where not
+  even the smallest context does, the start stops before it takes any GPU memory and says, part by part, what that
+  context needs against what the GPU has, and whether `--mmproj -` (no images or audio) alone covers what is short;
+  the encoders' reserve itself stays, so images and audio always work. Plans that fit already are the same (Qwen4,
+  Qwen3.6 35B-A3B and Inkling 2 Mini at 8-32 GiB and on the laptop), and the logits too; the contexts remembered in
+  `ctx-auto.txt` are worked out again once. [docs/server.md](docs/server.md)
+
+- **The expert cache no longer goes past the GPU's memory when one of its pools gets less than a layer's experts.**
+  A model whose experts come in two record sizes (Qwen4 35B-A3B: its 40 layers' experts and its MTP layer's) splits
+  the cache between them by their share of the expert bytes, at least one layer's experts each. A pool whose share was
+  below that layer got the layer on top of the others' shares, and nothing came off them: Qwen4 UD-IQ4_XS's plan came
+  to 8.45 GiB on an 8 GiB card, 0.05-0.45 GiB past the card from 8 to 32 GiB, 20.78 of 20.61 GiB on the laptop. Now
+  such a pool gets exactly its layer and the others share what is left, again until none is below its layer. Plans
+  that fit already are the same slot for slot (Qwen4 UD-IQ2_XXS, Qwen3.6 35B-A3B, Inkling 2 Mini at 8-32 GiB and on the
+  laptop); the logits are unchanged (Qwen4 fast and precise, bit for bit).
 
 - **New model, first form: Muse Glimmer 1.5 30B on one GPU** (`muse-glimmer` GGUFs; checked on unsloth's
   UD-IQ4_XS). A dense model of 52 layers: 39 with a sliding window of 2,048 keys and RoPE, 13 with full attention and
@@ -10,7 +216,7 @@
   the shared ops). Against an f32 reference over 256 positions on the laptop: KL 0.00194 (prompt path) and 0.00090
   (token by token), the top token the same at 99.2 % / 99.6 % of the positions without near-ties; generation 4.41
   tok/s, 89 % of the laptop's bandwidth. Rewinds, snapshots and saved conversations keep the rings' windows
-  (`runz --snap-test`, bit for bit). Not yet: the other quants, a split over several GPUs (refused), drafting,
+  (`runz --snap-test`, bit for bit). Not yet: the other quants, a split over 3 or 4 GPUs (refused), drafting,
   pictures, the server's chat format and the B-series fast path. The other models give the same results bit for bit.
 
 - **GGUF files that store every tensor with 4 dims are read with the dims that count:** unsloth's Muse Glimmer writes
@@ -194,6 +400,23 @@
   `ARC_ATTN_XEMU=8`): code 0.00444 -> 0.00380, prose 0.00450 -> 0.00474. It becomes Alchemist's default once an A770
   has timed whole prompts with it. Every other GPU: unchanged bit for bit.
 
+- **A MoE model's expert cache holds more of the experts a token uses (#232, Antiquete).** Two changes in how
+  its pools are planned:
+  - Without a drafter, the MTP block's experts no longer take slots. Before, Qwen4's MTP layer (larger records)
+    set the size of a pool that 16 ordinary layers shared.
+  - Among the pool groupings, the one whose layers can use the most slots now wins (up to 32 a layer, four tokens'
+    distinct experts), not the one with the most slots in all: a small cache no longer starves the pool most
+    layers share.
+
+  On an 8 GB A750 (Qwen4 IQ3, 64K precise), generation goes from 24.5-24.9 to 29.7-30.7 tok/s with a 1.5 GiB
+  cache, 26.2-26.9 to 32.2 at the automatic size and 36.9-37.4 to 39.7-40.2 at 4 GiB. On the laptop's 1.5 GiB cache
+  the hit rate goes from 47 % to 58 %. The logits are the same bit for bit.
+
+- **Alchemist fuses a two-pass verification's two GEMV passes into one launch (#244, lact-lab).** gemv_mt with
+  -DQ2F does both passes of the 2-4 row verification at once (`ARC_GEMV_MT_Q2F`: -1 / unset the kind's default, 0
+  off, 1 on); on by default on Alchemist only. Two A770s, Qwen4 precise with MTP: +5.5 % (code) and +6.6 % (story)
+  with Alchemist's defaults, +10.9 % with `ARC_BATCH=0`. The logits are the same bit for bit.
+
 - **`pp_kit moe`: the experts' work-group tiles, and 8-lane XMX** (testers' kit). Two new forms share their operands
   in local memory, laid out for the DPAS: 64 slots x 64 columns (A) and 16 slots x 128 columns (B), each beside
   today's tile and the lean one. Two measures of A split a card's time into loads, the steps after the DPAS and the
@@ -220,6 +443,17 @@
   `--tensor-split` shares) works and says how many more hand-offs a token it costs. Under `ARC_TP_SIM` on 2 / 3 / 4
   GPUs: the same logits bit for bit as one GPU, and `serverz` gives one GPU's answer word for word. Every other
   model's layer split: unchanged bit for bit. Not yet: pictures on a split; its speed needs several cards.
+- **`ARC_ZE_UNORDERED=1` (off by default) now has launch groups for Qwen3.5 / 3.6 / 3.8, Qwen4 and Flash Next**
+  (catduckgnaf, #135): the products that read one layer input run side by side, the same output bit for bit. Up to 8
+  rows (a token, or an MTP verification pass): attention's q / k / v (and Qwen4's and Flash Next's QSA indexer),
+  DeltaNet's qkv(z) / z / gates, the dense FFN's gate / up, and in a MoE layer the router with the shared expert's
+  gate / up and the two down projections. On one Pro B50 the gain is small: +1.3 % on a Qwen3.5 9B (Ornith 1.5),
+  +1.5 % on a 35B-A3B with MTP, Qwen4 flat (its two-pass activations keep the 2-8 row groups out); with MTP Qwen4 is
+  1.6 % slower with the switch, groups or not. Split models are unchanged.
+- **`ARC_ZE_GROUP_CHECK=1` checks byte ranges:** two launches of a group may write different parts of one buffer (gate
+  and up in their columns); a launch the check cannot see into counts as touching all of its buffers. It found a real
+  missed order in the first version of these groups (Qwen4's two-pass shared expert at 2-8 rows). New test:
+  `tests/test_group_check.sh`, which also forces an H8 rotation into a group and expects the check to stop it.
 
 ## 2026-12-18: released as 2026.12.18.06
 

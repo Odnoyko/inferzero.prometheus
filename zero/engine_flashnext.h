@@ -55,6 +55,15 @@
     return env;
   }
   bool hc_cnorm_vec() const { return hc_cnorm_vec_env() >= 0 ? hc_cnorm_vec_env() == 1 : gemm_defaults().hc_cnorm_vec; }
+  // ARC_HC_CNORM_ILP=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_ilp): the norm's sums of all streams read in
+  // one loop, -DHN_HC
+  static int hc_cnorm_ilp_env() {
+    static const int env = getenv("ARC_HC_CNORM_ILP") ? (atoi(getenv("ARC_HC_CNORM_ILP")) != 0 ? 1 : 0) : -1;
+    return env;
+  }
+  bool hc_cnorm_ilp() const {
+    return hc_cnorm_ilp_env() >= 0 ? hc_cnorm_ilp_env() == 1 : gemm_defaults().hc_cnorm_ilp;
+  }
   // ARC_HC_CNORM_SLM=1 / 0, else the kind's (gemm::GpuDefaults::hc_cnorm_slm): the streams read once, -DHN_SLM, with
   // the vector form; where HC x E floats fit in 40 KiB
   static int hc_cnorm_slm_env() {
@@ -145,8 +154,14 @@
       const std::string shp = hc_shape_defs(n), cmbd = cmb ? " -DHC_CMB" : "";
       if (cmb && !hc_cw_) hc_cw_ = buf(64 * 4);
       const bool tail = hc_tail_ok(T, n);
+      // (ARC_HC_DOWN_AHEAD=1 / 0, else the kind's, gemm::GpuDefaults::hc_down_ahead: the row's weights read before
+      //  the norm and the activations, -DHC_WAHEAD; the fixed shape, Q8 / Q8S weights)
+      static const int wa_env = getenv("ARC_HC_DOWN_AHEAD") ? (atoi(getenv("ARC_HC_DOWN_AHEAD")) != 0 ? 1 : 0) : -1;
+      const bool wahead = (wa_env >= 0 ? wa_env == 1 : gemm_defaults().hc_down_ahead) && !shp.empty() &&
+                          down.type != GGML_F32 && down.type != GGML_BF16;
       cl_kernel k1 = kernel("ops", rt + hc_weight_defs(down) + (rinv_pre ? " -DHC_RINV" : "") + shp + cmbd +
-                                       (tail ? " -DHC_TAIL=" + std::to_string(n - 16) : std::string()), "hc_down1");
+                                       (tail ? " -DHC_TAIL=" + std::to_string(n - 16) : std::string()) +
+                                       (wahead ? " -DHC_WAHEAD" : ""), "hc_down1");
       set_args(k1, 0, x_, rr, normw, e, hc, eps, down.raw, n, hc_xn_, hc_rinv_);
       if (cmb) {  // (the combine's operands, after hc_down1's 10 arguments: hc_combine's but its ld, one row)
         int off = hp.hc_lr;
@@ -229,7 +244,8 @@
       const std::string defs = std::string(cmb ? " -DHN_ADD" : "") + (xres ? " -DHN_RINV" : "") +
                                (noxn ? " -DHN_NOXN" : "") + (nres ? " -DHN_RES" : "") +
                                (hc_cnorm_vec() || hc_cnorm_slm() ? " -DHN_VEC" : "") +
-                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string());
+                               (hc_cnorm_slm() ? " -DHN_SLM=" + std::to_string(HC * E) : std::string()) +
+                               (hc_cnorm_ilp() ? " -DHN_HC=" + std::to_string(HC) : std::string());
       cl_kernel k = kernel("ops", defs, "hc_norm_quant");
       int rr = r0, e = E, hc = HC, mm = Mp, tt = T, a32 = a32m, off = LR, a = 13;
       set_args(k, 0, x_, rr, normw, e, hc, mm, tt, eps, hc_xn_, aq_, asc_, absum_, a32);

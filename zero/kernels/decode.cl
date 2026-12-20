@@ -933,6 +933,91 @@ __kernel void decode_w8_sb(__global const uchar* raw, int N, int K, __global con
 #endif  // requantized types
 }
 #undef W8_DST
+#if defined(W8_INLINE) && defined(W8I_SLAB)
+// (-DW8I_SLAB, gemm.cl's slab tile, ARC_MOE_W8_INLINE=2, 2026-12-21: w8_decode_sb split by 32-value block, so a
+//  work-group's every work-item decodes: block ib of the superblock p, row lane of the column group whose superblock
+//  words are at wqs and header at hd. The words and header w8_decode_sb writes, the same operations on each value.
+//  The requantized types' D, the largest of the superblock's 16 ranges, is taken over the 8 blocks on 8 neighbouring
+//  lanes (ib = the lane % 8: the caller's mapping) with fmax, exact in any order. Header bytes written one by one:
+//  blocks share words)
+inline void w8_decode_blk(const uchar* p, int ib, const uint* grid, const uint* aux, __local uint* wqs,
+                          __local uint* hd, int lane) {
+  __local uint* dst = wqs + (ib / 2) * 16 * GL + (ib % 2) * 8 * GL + lane;
+  __local uchar* hb = (__local uchar*)hd;
+#if (QT == Q2_K || QT == Q4_K || QT == Q5_K) && !defined(W8_MINS)
+#if QT == Q4_K
+  const float qmax = 15.0f;
+#elif QT == Q5_K
+  const float qmax = 31.0f;
+#else
+  const float qmax = 3.0f;
+#endif
+  uint wv[8];
+  int sc0, sc1, mn0, mn1;
+  float d, dmin;
+  decode32(p, ib, grid, aux, wv, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+  const float fs[2] = {d * sc0, d * sc1}, fm[2] = {dmin * mn0, dmin * mn1};
+  float am[2], D = 0.0f;
+#pragma unroll
+  for (int hh = 0; hh < 2; ++hh) {
+    am[hh] = fmax(fabs(fm[hh]), fabs(fs[hh] * qmax - fm[hh]));
+    D = fmax(D, am[hh]);
+  }
+  D = fmax(D, intel_sub_group_shuffle_xor(D, 1));
+  D = fmax(D, intel_sub_group_shuffle_xor(D, 2));
+  D = fmax(D, intel_sub_group_shuffle_xor(D, 4));
+  D /= 127.0f * 127.0f;
+  float step[2];
+#pragma unroll
+  for (int hh = 0; hh < 2; ++hh) {
+    const int h = 2 * ib + hh;
+    const int sq = D > 0.0f ? clamp((int)ceil(am[hh] / (127.0f * D) - 1e-4f), 1, 127) : 1;
+    hb[((2 + h / 4) * GL + lane) * 4 + h % 4] = (uchar)sq;
+    step[hh] = D * sq;
+  }
+#pragma unroll
+  for (int k = 0; k < 8; ++k) {
+    const float inv = step[k / 4] > 0.0f ? 1.0f / step[k / 4] : 0.0f;
+    uint o = 0;
+#pragma unroll
+    for (int b = 0; b < 4; ++b) {
+      const float v = fs[k / 4] * (float)((wv[k] >> (8 * b)) & 0xFF) - fm[k / 4];
+      o |= (uint)(clamp(convert_int_rte(v * inv), -127, 127) & 0xFF) << (8 * b);
+    }
+    dst[k * GL] = o;
+  }
+  if (ib == 0) {
+    hd[0 * GL + lane] = as_uint(D);
+    hd[1 * GL + lane] = 0u;
+#pragma unroll
+    for (int f = 0; f < 4; ++f) hd[(6 + f) * GL + lane] = 0u;
+  }
+#else
+  uint w[8];
+  int sc0, sc1, mn0, mn1;
+  float d, dmin;
+  decode32(p, ib, grid, aux, w, &sc0, &sc1, &mn0, &mn1, &d, &dmin);
+#pragma unroll
+  for (int k = 0; k < 8; ++k) dst[k * GL] = w[k];
+#if defined(W8N16)
+  hd[(2 * ib) * GL + lane] = as_uint(d);
+  hd[(2 * ib + 1) * GL + lane] = as_uint(dmin);
+#elif PER32
+  hd[ib * GL + lane] = as_uint(d);
+#else
+  const int b0 = 2 * ib, b1 = 2 * ib + 1;
+  hb[((2 + b0 / 4) * GL + lane) * 4 + b0 % 4] = (uchar)(char)sc0;
+  hb[((2 + b1 / 4) * GL + lane) * 4 + b1 % 4] = (uchar)(char)sc1;
+  hb[((6 + b0 / 4) * GL + lane) * 4 + b0 % 4] = (uchar)mn0;
+  hb[((6 + b1 / 4) * GL + lane) * 4 + b1 % 4] = (uchar)mn1;
+  if (ib == 7) {  // (w8_decode_sb keeps the last block's d / dmin)
+    hd[0 * GL + lane] = as_uint(d);
+    hd[1 * GL + lane] = as_uint(dmin);
+  }
+#endif
+#endif
+}
+#endif
 
 #ifdef H8RDEC
 // ---- H8R straight from the raw rows (zero/engine_h8.h, ARC_H8=1; -DH8RDEC -DHB=<block> -DSRC=<W8 layout 100..103>):
@@ -1119,7 +1204,10 @@ __kernel void decode_w8_sl(__global const uchar* raw, int N, int K, __global con
 #else
     __global const uint* src = (__global const uint*)(raw + (size_t)n0 * nsb * BBP);
 #endif
-    for (int i = lid; i < 16 * SL_NSB * BBP / 4; i += 16 * SL_NSB) sl[i] = src[i];
+    // (16 bytes a work-item and step, 2026-12-20: the copy of 4 bytes ran the laptop's 125H at ~63 % of its bandwidth,
+    //  Qwen4 fast's IQ4_XS gate / up 708 ms of a 4K prompt; 16 bytes 524 ms, the same words. The group's 16 rows are
+    //  16 x SL_NSB x BBP bytes, a multiple of 16)
+    for (int i = lid; i < SL_NSB * BBP; i += 16 * SL_NSB) vstore4(vload4(i, src), i, sl);
   }
   barrier(CLK_LOCAL_MEM_FENCE);
   const int lane = lid % 16, s = lid / 16, n = n0 + lane, g = n / GL;
@@ -2494,7 +2582,12 @@ __kernel void gemv_mt_v(__global const uchar* raw, int N, int K, __global const 
     }
 #endif
 }
-
+#undef MT_APO
+#undef MT_SCO
+#ifdef Q2F
+#undef MT_TH
+#undef MT_TOK
+#endif
 #endif
 // Matrix x few-tokens product on the padded raw rows (TB tokens share every weight read): used for small
 // batches such as speculative-decoding verification. Same structure as gemv; activations of token t are row t
@@ -2511,6 +2604,20 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
   // read token T - 1, results not stored; lanes past the last superblock read a valid block and get a zero scale).
   // Same integer sums and float expression per (row, token) as the row-outer form: bit-identical.
   // (TB 8: GROWS 2 keeps the decoded rows and the 2 x 8 accumulators in registers.)
+#ifdef Q2F
+#if (TB & 1) || TB < 2
+#error "Q2F: gemv_mt requires even TB >= 2"
+#endif
+#define MT_TH (TB / 2)
+#define MT_TOK(t) min((t) % MT_TH, T - 1)
+#define MT_APO(t) (((t) >= MT_TH ? (size_t)Q2_AQ / 4 : (size_t)0) + (size_t)MT_TOK(t) * K4)
+#define MT_SCO(t) (((t) >= MT_TH ? (size_t)Q2_SC : (size_t)0) + (size_t)MT_TOK(t))
+#define MT_ABO(t) (((t) >= MT_TH ? (size_t)Q2_AB : (size_t)0) + (size_t)MT_TOK(t))
+#else
+#define MT_APO(t) ((size_t)min((t), T - 1) * K4)
+#define MT_SCO(t) ((size_t)min((t), T - 1))
+#define MT_ABO(t) ((size_t)min((t), T - 1))
+#endif
   __local uint win_all[16][WIN_CALLS * 16];
   // (win_all holds 16 sub-groups' windows: the launches use work-groups of 256 or 64. A larger group would share
   //  windows, a silent race: it returns instead. Audit 2026-11-12 #7; uniform over the group, before any barrier)
@@ -2569,17 +2676,11 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
     }
 #pragma unroll
     for (int t = 0; t < TB; ++t) {
-#ifdef Q2F
       __global const uint* apt = ap + MT_APO(t);
-      const int tc = MT_TOK(t) + (t >= MT_TH ? Q2_AB : 0);
-#else
-      const int tc = min(t, T - 1);
-      __global const uint* apt = ap + (size_t)tc * K4;
-#endif
       const uint4 al = an;
       const float st = has ? sn : 0.0f;
 #if QT == Q2_K || QT == Q4_K || QT == Q5_K
-      const int b0 = ab0[tc], b1 = ab1[tc];
+      const int b0 = ab0[MT_ABO(t)], b1 = ab1[MT_ABO(t)];
 #endif
       an = vload4(1, apt);
       int lo[GROWS], hi[GROWS];
@@ -2638,6 +2739,13 @@ __kernel void gemv_mt(__global const uchar* raw, int N, int K, __global const ui
         if (dst) *dst = accumulate ? *dst + v : v;
       }
     }
+#endif
+#undef MT_APO
+#undef MT_SCO
+#undef MT_ABO
+#ifdef Q2F
+#undef MT_TH
+#undef MT_TOK
 #endif
 }
 #undef MT_SPLIT_ARG

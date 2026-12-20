@@ -22,6 +22,14 @@
   in host memory on a discrete card too (read over PCIe). The launchers' switch "Speed (on) or context (off)" sets
   `speed` or `context`, `auto` when left at the default. `--budget` decides the resident weights itself and takes no
   part.
+- **When the model does not fit** (`--ctx auto`): the start stops before it takes any GPU memory and says, part by
+  part, what the smallest context needs against what the GPU has: the model (for a MoE model whose experts stream
+  from the SSD, the expert cache at its least among it: one layer's experts with its margin), that context, the image
+  / audio encoders' and speech to text's reserves, the driver's margin and the snapshots. The encoders' reserve is
+  kept so images and audio always work; `--mmproj -` (no images or audio) frees it, and the line says whether that
+  alone covers what is short. `--ctx N` loads the context asked for instead, smaller than auto's least (4,096 tokens;
+  1,024 for a model that nearly fills the GPU) if need be, and warns "does not fit ... expect paging" when even that
+  is past the card. `--plan-for` gives the same line for cards of other sizes ([plan-for.md](plan-for.md)).
 - **Speech to text only**: `serverz -m none` (`zero-server start -Model none`, the launcher's More >
   **Start speech to text only**) loads Qwen3-ASR alone (~3.2 GB of GPU memory; `--whisper auto` adds Whisper) for the Transcripts tab and
   `POST /v1/audio/transcriptions`. A chat model loads later, when a chat asks for one.
@@ -178,6 +186,15 @@
 - Thinking control: `chat_template_kwargs.enable_thinking`, `enable_thinking`, or `reasoning_effort`
   (`none`/`low`/`medium`/`high`); a reasoning budget (`thinking_token_budget`, `thinking_budget_tokens` or
   `reasoning_budget`, default `--think-budget`) closes the `<think>` block after that many tokens.
+- Muse Glimmer's chat format (`src/chat_glimmer.h`, its GGUF template written out in C++, as Hugging Face renders it):
+  - the model writes addressed messages: its reasoning to `self` (sent as `reasoning_content`), `commentary` and
+    `user` (sent as content), and one tool call a message (sent as `tool_calls`);
+  - `reasoning_effort` `low` / `medium` / `high` / `xhigh` is the template's reasoning strength (8 / 32 / 256 / 512;
+    `xhigh` when none is given); thinking off opens the answer to the user, with no reasoning before it;
+  - the system message holds today's date (`chat_template_kwargs.current_date` sets another), so a client's cached
+    system prompt is processed again once a day;
+  - tool calls are not forced or held to their schema yet (`tool_choice` `required` is taken as `auto`), and
+    `tool_choice` `none` leaves the tools out of the prompt.
 - Prefix reuse: consecutive requests that share a prefix (agent loops) only process the new tokens.
   `"cache_prompt": false` in a request (llama.cpp's option, e.g. for benchmarks) evaluates the whole prompt: no
   cached prefix, saved conversation or prefix file is used for it.
@@ -196,15 +213,19 @@
   folders do not replace (27B: ~290 MB each); other clients' prompts: the 8 used last. All models together
   stay under `--prefix-cache-gb` (default 8; least recently used go first); `--no-prefix-cache` turns it off.
   Files: `<folder>-<folder hash>-<prompt hash>-<tokens>.arcp`.
-- Prompt checkpoints (models with DeltaNet layers, Qwen4 among them, and Inkling 2): such a model can resume a
-  cached prompt only where its recurrent states were kept. Besides the system prompt's end and the turn starts, the
-  server keeps them in host RAM at the chunk boundaries of a long prompt after the system prompt. A request that
-  shares a long start with the last one (a classifier's conversation that changes at its end, a user message that
+- Prompt checkpoints (models with DeltaNet layers, Qwen4 among them, Inkling 2 and Muse Glimmer): such a model can
+  resume a cached prompt only where its recurrent states (Glimmer: its sliding rings' window) were kept. Besides
+  the system prompt's end and the turn starts, the server keeps them in host RAM at the chunk boundaries of a long
+  prompt after the system prompt. A request that shares a long start with the last one (a classifier's conversation that changes at its end, a user message that
   grows) then reads only from the last checkpoint before it diverges. They use up to `ARC_PROMPT_CKPT_GB` of RAM
   (default 1, all slots together; 0 turns them off); past it, they thin out evenly. That RAM is planned at load: the
   automatic RAM tier for a MoE model's experts is that much smaller, and the budget is capped to the RAM left after
   the load less 2 GiB, as the load's line "prompt checkpoints: up to X GiB of host RAM" says. The request's log line
   says how many it holds.
+  Muse Glimmer takes them where its prompt goes chunk by chunk (its W8 copies resident, the discrete cards); where
+  its prompt goes layer by layer with weights decoded just in time (the iGPUs) it takes none, as no model does there:
+  each piece would read every matrix again. Gemma 4 takes none: a rewind within its rings serves it, and its own
+  rings are left as they are.
 - Long prompts of a Mixture-of-Experts model (Qwen4, the 35B-A3B, Flash Next) go **layer by layer** when the GPU's
   expert cache has room for at most half of the experts, in segments of up to 8,192 tokens (16,384 on the 35B): the
   experts that are not on the GPU are read once a segment, not once a chunk. The same output bit for bit, and

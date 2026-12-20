@@ -21,6 +21,7 @@
 #include "../src/tokenizer.h"
 #include "../src/chat.h"
 #include "../src/chat_gemma4.h"
+#include "../src/chat_glimmer.h"  // (Muse Glimmer)
 #include "../src/chat_inkling.h"  // (Inkling 2)
 #include "../src/chat_deepseek.h"  // (DeepSeek-V4.1)
 #include "../src/chat_jinja.h"
@@ -30,6 +31,7 @@
 #include "../src/vision_gemma4.h"
 #include "../zero/vision_gemma4v.h"
 #include "../zero/audio_gemma4a.h"
+#include "../zero/vision_glimmer.h"
 #include "../zero/vision_inkling2.h"
 #include "../zero/vision_qwen3vl.h"
 #include "../zero/encoder_bytes.h"
@@ -308,7 +310,8 @@ class Server {
     // (Qwen4: its own template, src/chat.h render_qwen4; reasoning kept in earlier turns by default, preserve_thinking
     //  false drops it)
     q4_ = e.hp.qwen4;
-    q38_ = !q4_ && g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
+    glim_ = e.hp.arch == "muse-glimmer";
+    q38_ = !q4_ && !glim_ && g.get_str("tokenizer.chat_template").find("reasoning_effort") != std::string::npos;
     can_preserve_ = q4_ || (!q38_ && g.get_str("tokenizer.chat_template").find("preserve_thinking") != std::string::npos);
     defaults_.temperature = (float)g.get_float("general.sampling.temp", 1.0);
     defaults_.top_p = (float)g.get_float("general.sampling.top_p", 0.95);
@@ -336,6 +339,13 @@ class Server {
       const int tid = tok_.token("<|content_model_end_sampling|>");
       if (tid >= 0) stop_ids_.push_back(tid);
       think_close_ = "<|content_text|>";  // (the answer has begun: a text message)
+    } else if (glim_) {
+      // Muse Glimmer: its own format (src/chat_glimmer.h); messages <|start|>ROLE<|message|>...; the model's turn ends
+      // with <|eot|> (<|eom|> ends one of its messages and the turn goes on); the answer is a message to=user
+      im_start_ = tok_.token("<|start|>");
+      const int tid = tok_.token("<|eot|>");
+      if (tid >= 0) stop_ids_.push_back(tid);
+      think_close_ = "to=user<|message|>";
     } else if (e.hp.ds41) {
       // DeepSeek-V4.1: its own format (src/chat_deepseek.h); the answer ends with the end-of-sentence token
       ds41_ = true;
@@ -393,12 +403,15 @@ class Server {
       for (const Json& t : body["tools"].items()) tools = tools || t["function"]["name"].str() == "read_file";
       if (any) body.set("messages", files::expand_files(body["messages"], tools, eng_.ctx));
     }
-    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents)
-    if (!body["__raw_prompt"].is_string()) body.set("messages", chatinput::defuse_contents(tok_, body["messages"]));
+    // (special tokens written in user and tool contents, the files' text included: plain text, see defuse_contents;
+    //  Muse Glimmer's template does it for every message, its esc(): "<|" becomes "< |", as Hugging Face renders it)
+    if (!body["__raw_prompt"].is_string() && !glim_)
+      body.set("messages", chatinput::defuse_contents(tok_, body["messages"]));
     // (an OCR model: its own task prompt, tools/server_ocr.h; after the saved files became image parts: the web UI
     //  sends its images as files)
     if (ocr_) body = ocr_request(body);
-    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_,
+    return chatinput::render(body, tok_, {.gemma = jinja_.get(), .inkling = ink_, .ds41 = ds41_, .glimmer = glim_,
+                                          .bos = glim_ && tok_.bos >= 0 ? tok_.piece(tok_.bos) : std::string(),
                                           .qwen38 = q38_, .qwen4 = q4_,
                                           .can_preserve = can_preserve_, .default_preserve = default_preserve_});
   }
@@ -567,6 +580,7 @@ class Server {
   std::string model_id_, webui_;
   bool q38_ = false, gemma_ = false, ink_ = false;  // (ink_: Inkling 2, src/chat_inkling.h)
   bool ds41_ = false;  // (DeepSeek-V4.1, src/chat_deepseek.h)
+  bool glim_ = false;  // (Muse Glimmer, src/chat_glimmer.h)
   int user_tok_ = -1;  // (Inkling 2, DeepSeek-V4.1: the token that opens a user message)
   bool rings_ = false;  // (ring caches, no recurrent state: a prefix is reused by rewind(), not snapshots)
 
@@ -579,11 +593,13 @@ class Server {
   }
   // Qwen3-VL (Qwen3.5 / 3.6 / 3.8 mmproj): the template already writes <|vision_start|> ... <|vision_end|> around
   // each <|image_pad|>, which becomes the image's embedding rows (causal, M-RoPE positions). Inkling 2: its own
-  // placeholder, its rows causal at plain positions
+  // placeholder, its rows causal at plain positions. Muse Glimmer: its template's <|patch|> becomes
+  // <|image_start|>, the rows (causal, plain positions), <|image_end|>, as llama.cpp's mtmd writes them
   void set_qvision(std::unique_ptr<ImageGridEncoder> v) {
     qvision_ = std::move(v);
-    img_tok_ = tok_.token(ink_ ? inkling::kImageToken : "<|image_pad|>");
-    img_beg_ = img_end_ = -1;
+    img_tok_ = tok_.token(ink_ ? inkling::kImageToken : glim_ ? glimmer::kImageToken : "<|image_pad|>");
+    img_beg_ = glim_ ? tok_.token("<|image_start|>") : -1;
+    img_end_ = glim_ ? tok_.token("<|image_end|>") : -1;
   }
   void set_audio(std::unique_ptr<GemmaAudioEncoder> a) {
     audio_ = std::move(a);
@@ -704,7 +720,10 @@ class Server {
   }
   // end of the system prompt (the start of the second turn; Gemma's first turn follows <bos>): every conversation of
   // a client (Pi: its system prompt and tool list, ~4K tokens) shares it
-  size_t system_end(const std::vector<int>& P) const {
+  // known: the end the renderer found (chatinput::Prompt::sys_tokens), which a system message quoting a template
+  // cannot move; 0: looked for in the tokens below
+  size_t system_end(const std::vector<int>& P, size_t known = 0) const {
+    if (known && known <= P.size()) return known;
     // (Inkling 2, DeepSeek-V4.1: the tool list, the system messages and the effort come before the first user message)
     if (ink_ || ds41_) {
       for (size_t i = 0; i < P.size(); ++i)
@@ -725,11 +744,11 @@ class Server {
   // A free slot for the request (waits while every slot is in use): the one whose conversation it continues (shares
   // more than the system prompt), else an empty one, else the one used longest ago (its conversation goes to the
   // session cache when the request does not continue it).
-  int claim_slot(std::unique_lock<std::mutex>& lk, const std::vector<int>& P) {
+  int claim_slot(std::unique_lock<std::mutex>& lk, const std::vector<int>& P, size_t sys_known = 0) {
     if (slots_.size() < 2) {
       // (one slot: another conversation when it shares no more than the system prompt, as below. Until 2026-12-12 it
       //  kept the last one's: a text that drafts badly left drafting off for the next answer's first 136 steps; #122)
-      if (common_prefix(P, cached_) <= system_end(P) + 8) slots_[0].dg.new_conversation();
+      if (common_prefix(P, cached_) <= system_end(P, sys_known) + 8) slots_[0].dg.new_conversation();
       return 0;
     }
     slot_cv_.wait(lk, [&] {
@@ -737,7 +756,7 @@ class Server {
         if (!x.busy) return true;
       return false;
     });
-    const size_t sys = system_end(P);
+    const size_t sys = system_end(P, sys_known);
     int cont = -1, empty = -1, lru = -1;
     size_t cl = 0;
     for (int k = 0; k < (int)slots_.size(); ++k) {
@@ -1002,7 +1021,21 @@ class Server {
         const int p = eng_.snapshot_pos(s);
         if (eng_.snapshot_usable(s) && (size_t)p <= L && p > bp) { best = s; bp = p; }
       }
-      if (best >= 0 && eng_.restore(best)) {
+      // (the shared attention's rings, Muse Glimmer: the host snapshot at the system prompt's end and the prompt
+      //  checkpoints carry their window too, as best kSnaps / kSnaps + 1 below; Gemma 4 takes neither)
+      int nc = 0;
+      if (eng_.att_rings()) {
+        const int hpos = eng_.host_snapshot_pos();
+        if (hpos > (int)L) eng_.drop_host_snapshot();  // the request diverges inside the system prompt
+        else if (hpos >= 0 && hpos > bp) { best = kSnaps; bp = hpos; }
+        eng_.ckpt_drop_after((int)L);
+        nc = eng_.ckpt_count();
+        if (nc > 0 && eng_.ckpt_pos(nc - 1) > bp) { best = kSnaps + 1; bp = eng_.ckpt_pos(nc - 1); }
+      }
+      if (best >= 0 && (best > kSnaps    ? eng_.ckpt_restore(nc - 1)
+                        : best == kSnaps ? eng_.restore_host()
+                                         : eng_.restore(best))) {
+        eng_.ckpt_drop_after(bp);
         for (int s = 0; s < kSnaps; ++s) if (eng_.snapshot_pos(s) > bp) eng_.drop_snapshot(s);
         cached_.resize(bp);
         return bp;
@@ -1082,14 +1115,17 @@ class Server {
   // how much of P a state could keep: the largest resume point within the common prefix
   int usable(const std::vector<int>& P, const std::vector<int>& tokens, const std::vector<int>& resume, int floor) const {
     const int L = (int)std::min(common_prefix(P, tokens), P.size() - 1);
-    if (rings_) return L >= floor ? L : 0;
+    // (the shared attention's rings, Muse Glimmer: below the floor, the host snapshot, resume[0], carries its window)
+    if (rings_)
+      return L >= floor ? L : eng_.att_rings() && !resume.empty() && resume[0] >= 0 && resume[0] <= L ? resume[0] : 0;
     int u = 0;
     for (int r : resume)
       if (r <= L) u = std::max(u, r);
     return u;
   }
   std::vector<int> current_resume() const {
-    std::vector<int> r = {eng_.host_snapshot_pos()};
+    // (the shared attention's rings: a host snapshot is saved only with its window's copy, Engine::hsnap_saved)
+    std::vector<int> r = {eng_.hsnap_saved(true) ? eng_.host_snapshot_pos() : -1};
     for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_pos(s));
     if ((int)cached_.size() == eng_.pos) r.push_back(eng_.pos);
     return r;
@@ -1211,7 +1247,8 @@ static int server_main(int argc, char** argv) {
       {"--whisper-device", "gpu or npu"}, {"--whisper-max-minutes", "minutes, 1..600"}, {"--no-terminal", ""}, {"--no-webui", ""}, {"--trust-local-proxy", ""},
       {"--no-prefix-cache", ""}, {"--prefix-cache-gb", "GiB"}, {"--list-models", ""}, {"--help", ""}, {"--help-all", ""},
       {"--plan-for", "GiB sizes, e.g. 8,12,16,24"}, {"--kind", "b70, b60, b580, a770, 140t, 140v, b390 or xe-lpg"},
-      {"--ram", "GiB of system RAM"}, {"--trace", "an expert trace (ARC_XTRACE)"},
+      {"--ram", "GiB of system RAM"}, {"--plan-ram", "GiB of RAM the GPUs may map"},
+      {"--trace", "an expert trace (ARC_XTRACE)"},
       {"--log-verbosity", "0 errors, 1 warnings, 2 info, 3 debug (or error / warn / info / debug)"},
       {"--log-timestamps", "on or off"}, {"--log-colors", "auto, on or off"}, {"--log-file", "a file"}, {"--log-dir", "a folder"}, {"--log-disable", ""}};
   auto takes = [&](std::string o) {  // (what option o takes, as " (...)")
@@ -1236,6 +1273,7 @@ static int server_main(int argc, char** argv) {
     else if (a == "--plan-for") plan_o.sizes = plan::parse_sizes(next());
     else if (a == "--kind") plan_o.kind = next();
     else if (a == "--ram") plan_o.ram_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
+    else if (a == "--plan-ram") plan_o.map_gb = std::clamp(to_double(a, next()), 1.0, 65536.0);
     else if (a == "--trace") so.plan_trace = next();
     else if (a == "--log-verbosity" || a == "-lv") {  // (the log: src/log.h)
       const std::string v = next();
@@ -1594,7 +1632,7 @@ static int server_main(int argc, char** argv) {
             "  --image-min-tokens N  an image becomes at least N tokens (smaller images are scaled up; Qwen: 32x32 pixels\n"
             "                        per token, default 256; Gemma 4 12B: 48x48 pixels, default 1120)\n"
             "  --image-max-tokens N  at most N tokens per image (larger images are scaled down; Qwen default 2048, Gemma\n"
-            "                        4 12B 1120, the most it was trained with)\n"
+            "                        4 12B 1120, the most it was trained with; Muse Glimmer 1024)\n"
             "                        A Qwen image goes through the layers with its prompt's text in one pass (models\n"
             "                        without an MTP block or drafter, e.g. Flash Next; ARC_MEDIA_PASSES=1: a pass each)\n"
             "  --budget GB           keep decoded weights resident when the model and its decoded copy fit in GB\n"
@@ -1715,8 +1753,8 @@ static int server_main(int argc, char** argv) {
     if (alias.empty()) alias = std::filesystem::path(model).stem().string();
     return plan::run(model, alias, so, plan_o);
   }
-  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || !so.plan_trace.empty())
-    throw std::runtime_error("--kind, --ram and --trace are options of --plan-for");
+  if (!plan_o.kind.empty() || plan_o.ram_gb > 0 || plan_o.map_gb > 0 || !so.plan_trace.empty())
+    throw std::runtime_error("--kind, --ram, --plan-ram and --trace are options of --plan-for");
   if (so.webui.empty()) so.webui = finddir::find_dir(exe_dir, cwd, "webui");
   slog::open_default(log_dir_opt);  // (the log file by default: logs/server.log, src/server_log.h)
   srvstart::print(exe_dir, false);  // (the log's first lines: build, system, switches; tools/server_startup.h)
@@ -3120,6 +3158,17 @@ static int server_main(int argc, char** argv) {
     std::shared_lock<std::shared_mutex> lk(swap_mu, std::defer_lock);
     if (!state_lock(lk, rq, rs)) return;
     if (split_broken() && rq.path == "/health") return rs.send(503, "application/json", kHung);
+    // (and a chat request gets the same 503 before its stream starts, in OpenAI's error shape; the other API formats
+    //  come here as chat requests and their adapters translate it. Before 2026-12-20 a streamed request got 200 and
+    //  then the shard's error as an event: "200 213 B" in the access log, #242)
+    if (split_broken() && chat_post) {
+      Json err = Json::object(), r = Json::object();
+      err.set("message", "a GPU failed or hangs: restart the server (zero-server restart)");
+      err.set("type", "server_error");
+      err.set("code", "gpu_failed");
+      r.set("error", err);
+      return rs.send(503, "application/json", r.dump());
+    }
     if (!cur) {  // (a chat request naming no model, or an unknown one, while none is loaded)
       Json err = Json::object(), r = Json::object();
       err.set("message", "no chat model is loaded (started with -m none, or the last model switch failed): name one in the request (\"model\": an id of /v1/models)");

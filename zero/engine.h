@@ -217,6 +217,7 @@ struct EngineOptions {
 
 class VisionQwen3VL;
 class VisionInkling2;
+class VisionGlimmer;
 struct TpComm;
 class TpEngine;
 #include "mgpu/tp_mirror.h"  // (serverz --gpus: shard 0's calls run on every shard)
@@ -225,6 +226,7 @@ class Engine {
   friend class Encoder;  // (the image and audio encoders: they use the engine's context, kernels and products)
   friend class VisionQwen3VL;
   friend class VisionInkling2;
+  friend class VisionGlimmer;
   friend class VisionGemma4V;
   friend class AudioGemma4A;
   friend class AudioQwen3A;
@@ -671,6 +673,9 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   std::map<std::string, PartStat> prof_tags;      // ("moe_gateup | IQ4_NL up")
   std::map<std::string, double> prof_tag_ops;     // (its int8 operations)
   std::map<std::string, bool> prof_tag_x;         // (on XMX)
+  // (--prof: the experts' tiles of 16 slots each in decode + GEMM's layers, gate's launches counted: the largest, their
+  //  sum and the experts with any; a slab form's rounds follow from them, zero/gemm/strategies/expert.h)
+  uint64_t prof_tile_max = 0, prof_tile_sum = 0, prof_tile_exp = 0;
   void launch_tag(uint32_t type, const char* part) {
     if (profile) lb_tag_ = std::string(ggml_type_name(type)) + " " + part;
   }
@@ -773,6 +778,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     if (d.batch_gpu <= 0 || gemm_kind() != gemm::Kind::XeHPG || !zrt::kmd_xe(d.dev)) return;
     const bool moe = hp.moe || hp.n_expert > 0;
     d.batch_def = moe ? 0 : d.batch_gpu;
+    zrt::sync_cl_order(d);
     if (zrt::batch_env() >= 0 || d.batch_said == d.batch_def) return;
     d.batch_said = d.batch_def;
     zlog::eprintf("inferzero: Alchemist on xe, a %s model: kernels %s (ARC_BATCH=%s to change it)\n",
@@ -861,7 +867,11 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     const bool fn_4k = o.tp_size > 1 || zrt::D().global_mem >= (zrt::integrated() ? (15ull << 30) : (20ull << 30));
     // (the user, 2026-11-20: "Yes, 4096 for all", then "gemma4 2048 then": a MoE model with every expert on the GPU
     //  (the 35B-A3B on a B60 / B70) 2048 -> 4096 too, Gemma 4 2048 either way)
-    max_chunk = o.chunk > 0 ? o.chunk : hp.ds41 ? 1024 : hp.inkling ? ink_chunk_default() : stream_ ? (hp.gemma ? 2048 : hp.hc ? (fn_4k ? 4096 : 2048) : 4096) : hp.moe ? (hp.gemma ? 2048 : 4096) : tight_ ? (small_plan_ ? small_chunk_ : 1024) : (w8_resident && !res_long ? 512 : 4096);
+    max_chunk = o.chunk > 0 ? o.chunk : hp.ds41 ? 1024 : hp.inkling ? ink_chunk_default()
+              : stream_ ? (hp.gemma ? 2048 : hp.hc ? (fn_4k ? 4096 : 2048) : 4096)
+              : hp.moe ? (hp.gemma ? 2048 : 4096)
+              : tight_ ? (small_plan_ ? small_chunk_ : tight_chunk_)
+                       : (w8_resident && !res_long ? 512 : 4096);
     max_chunk = (std::max(max_chunk, o.min_chunk) + 127) / 128 * 128;
     q2_init();
     // (also in a dry run, --ctx auto's memory plan: H8's buffers and the float copy in aq_ are counted then; self audit
@@ -1065,10 +1075,16 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         LOG_INF("inferzero: %d PLE matrices as the file's own weights, not precise mode's f32 rows (the Arc 140T / "
                 "130T: f32 rows lost the GPU in hc_gemm_f32, #127)\n", ple_file_n_);
       tp_loaded();  // (a split model: the host copies of its cut tensors freed)
-      if (host_bytes_ && !opt.dry)
-        zlog::eprintf("inferzero: %.2f GiB of the weights in host memory (outside the GPU share); prompt chunks of %d, "
-                        "sliding-window rings of %d rows; their one-token GEMVs %s\n", host_bytes_ / 1073741824.0, max_chunk,
-                std::min(ctx, (hp.n_swa + max_chunk + swa_margin() + 255) / 256 * 256), host_gemv_note().c_str());
+      if (host_bytes_ && !opt.dry) {
+        // (the rings' rows: Gemma 4's, or the shared attention's (Muse Glimmer); a model without rings names none)
+        const int rr = att_rings()    ? att_ring_rows()
+                       : hp.swa_rings ? std::min(ctx, (hp.n_swa + max_chunk + swa_margin() + 255) / 256 * 256)
+                                      : 0;
+        const std::string rings = rr > 0 ? ", sliding-window rings of " + std::to_string(rr) + " rows" : "";
+        zlog::eprintf("inferzero: %.2f GiB of the weights in host memory (outside the GPU share); prompt chunks of "
+                      "%d%s; their one-token GEMVs %s\n", host_bytes_ / 1073741824.0, max_chunk, rings.c_str(),
+                      host_gemv_note().c_str());
+      }
       if (!opt.dry) loadp::step(loadp::st().what, total, total);
     }
     {
@@ -1123,10 +1139,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       //  override, there is where host ram as second tier acts": only the cache's floor, one layer's experts, so
       //  --ctx auto gives the largest context with everything on the GPUs; the load's cache then takes what is left,
       //  and the rest of the experts stream from the RAM tier. One GPU keeps the rule above)
-      if (opt.pp_size > 1)
+      // (at least the cache's floor, which the load takes whatever room is left (size_expert_cache): with less counted
+      //  here --ctx auto chose a context the load then went past the card for. Flash Next GSQ-RCO on 8 GiB with its
+      //  encoders' reserve: 4,096 tokens planned, 9.45 GiB loaded, the floor's 1.36 GiB not counted, 2026-12-20)
+      if (opt.pp_size > 1) {
         gpu_bytes += (size_t)((double)stream_bytes_ / std::max<size_t>(1, layers_.size()));
-      else
-        gpu_bytes += (size_t)std::max(0.0, std::min(0.9 * mine * (double)stream_bytes_, room));
+      } else {
+        xfloor_ = expert_floor_bytes();
+        gpu_bytes += (size_t)std::max((double)xfloor_, std::min(0.9 * mine * (double)stream_bytes_, room));
+      }
     }
     // (a dry shard: the split's sum buffers that the first pass allocates, tp_part_ f32, the f16 rows and the add
     //  buffer, about max_chunk x n_embd x 10 bytes; counted so --ctx auto leaves them room, review 2026-11-12)
@@ -1519,6 +1540,15 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   }
   void clear_media() { set_media(nullptr, 0, nullptr, nullptr); }
 
+  // Muse Glimmer's input rows, tokens' and an image's alike (llama.cpp models/muse-glimmer.cpp: every row of
+  // build_inp_embd RMS-normed, no weights), in place
+  void embd_norm_row(float* r) const {
+    double ss = 0.0;
+    for (int i = 0; i < hp.n_embd; ++i) ss += (double)r[i] * r[i];
+    const float s = (float)(1.0 / std::sqrt(ss / hp.n_embd + hp.eps));
+    for (int i = 0; i < hp.n_embd; ++i) r[i] *= s;
+  }
+
   // Feeds n rows of precomputed input embeddings (an image) at the current position as one chunk; with
   // non_causal the rows attend to each other in both directions in the sliding-window layers. Returns the logits
   // after the last row when `logits` is set.
@@ -1563,6 +1593,8 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       if (hp.inkling) raw_rows_.assign(n, 1);
       std::fill(x_host_.begin(), x_host_.begin() + (size_t)Mp * hp.n_embd, 0.0f);
       std::copy(embd, embd + (size_t)n * hp.n_embd, x_host_.begin());
+      if (hp.embd_norm)
+        for (int t = 0; t < n; ++t) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
       CL_CHECK(clEnqueueWriteBuffer(cl_.queue, x_, CL_TRUE, 0, (size_t)Mp * hp.n_embd * 4, x_host_.data(), 0, nullptr,
                                     nullptr));
     }
@@ -2195,6 +2227,14 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
   int aq_max_k() const {
     return std::max({hp.n_embd, 2 * hp.n_embd, std::max(hp.n_ff, mtp_g_ff_), hp.ssm_d_inner, std::max(hp.n_head, mtp_g_nh_) * hp.head_dim, hp.hce(), hp.n_ff_exp_pad, hp.n_ff_shexp});
   }
+  // (ARC_ZE_UNORDERED=1 launch groups, #135: a dense product of T rows is one GEMV launch, plan_dense's Gemv or GemvMt
+  //  route: one token, or 2-8 rows with the one-pass activations. With two passes at 2-8 rows matmul runs a second
+  //  launch that adds into the first's output, an order a group would drop. One token takes both passes in one launch,
+  //  -DQ2F. Not the output head, its softcap or ARC_OUTCH: the callers' own tests)
+  bool one_gemv(int T) const { return T == 1 || (T <= 8 && !(q2mm_ && !q2_off_)); }
+  // (and a weight such a group may hold: not one in host memory, whose GEMV runs in row pieces so that no launch reads
+  //  over PCIe for long (#99), nor one with ARC_OUTCH's column, whose add reads the product's output)
+  static bool group_w(const GpuWeight& w) { return !w.host && !w.outch; }
   void matmul(const char* name, const GpuWeight& w, int Mp, cl_mem C, int ldc, int c_off, int acc, bool act32,
               const std::source_location plan_loc = std::source_location::current()) {
     const PlanScope plan_scope(this, &w, plan_loc);  // (ARC_GEMM_PLAN=1: this weight's type and memory, and its caller)
@@ -2404,6 +2444,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
     for (int t = 0; t < T; ++t) {
       if (med && med[t]) {  // (an image's row as given, as forward_embd copies it)
         std::copy(med[t], med[t] + hp.n_embd, &x_host_[(size_t)t * hp.n_embd]);
+        if (hp.embd_norm) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
         continue;
       }
       if (tokens[t] < 0 || tokens[t] >= hp.n_vocab) continue;
@@ -2413,13 +2454,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
         const float sc = std::sqrt((float)hp.n_embd);
         for (int i = 0; i < hp.n_embd; ++i) x_host_[(size_t)t * hp.n_embd + i] *= sc;
       }
-      if (hp.embd_norm) {  // (Muse Glimmer: the token rows RMS-normed without weights; it has no image rows yet)
-        float* r = &x_host_[(size_t)t * hp.n_embd];
-        double ss = 0.0;
-        for (int i = 0; i < hp.n_embd; ++i) ss += (double)r[i] * r[i];
-        const float s = (float)(1.0 / std::sqrt(ss / hp.n_embd + hp.eps));
-        for (int i = 0; i < hp.n_embd; ++i) r[i] *= s;
-      }
+      if (hp.embd_norm) embd_norm_row(&x_host_[(size_t)t * hp.n_embd]);
       if (hp.n_ple) {  // per-layer token embeddings, scaled by sqrt(n_ple)
         const size_t np = (size_t)hp.n_ple * hp.n_layer, rb = ple_tok_embd_->nbytes / hp.n_vocab;
         float* dst = &ple_host_[(size_t)t * np];
@@ -2519,7 +2554,7 @@ __kernel void probe(__global const float* x, int iters, __global float* out) {
       return;
     }
     if (hp.recurrent(L.il)) layer_gdn(L, T, Mp);
-    else if (tp_att_idle_) tp_attn_idle();  // (ARC_TP_ATT_KVSPLIT: no attention here, nor its weights or KV cache)
+    else if (tp_att_idle_) tp_attn_idle(L.attn_out_norm);  // (ARC_TP_ATT_KVSPLIT: no attention here, its weights, KV)
     else layer_attn(L, T, Mp);
     if (dbg_rows) dbg_row(T - 1);
     if (hp.moe) layer_moe(L, T, Mp);

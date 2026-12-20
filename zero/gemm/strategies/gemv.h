@@ -503,10 +503,16 @@ void plan_gemv(const GpuWeight& w, gemm::GemvParams& g) const {
 // length and token count, then by the GPU's thread count on discrete cards (gemv_mt_rows_by_threads).
 // 27B, 8 rows (bench/gemv_bench): IQ3_XXS gate 23.4 -> 42.9 GB/s with 4 rows per sub-group, IQ3_S down (now gemv_mt_v)
 // 22.6 -> 38.9 with 2; Q6_K one row (it spills with more)
+// ARC_GEMV_MT_Q2F (-1 / unset: kind default, on on Alchemist; 0: off; 1: on): fuse both passes in gemv_mt (-DQ2F)
+// for non-codebook two-pass weights at T = 2..4.
+bool gemv_mt_q2f_default() const {
+  static const int env = getenv("ARC_GEMV_MT_Q2F") ? atoi(getenv("ARC_GEMV_MT_Q2F")) : -1;
+  return env < 0 ? gemm_defaults().gemv_mt_q2f : env != 0;
+}
 void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
   // (Qwen3-ASR's Q8_0 in two-pass mode, 2-4 rows (batched parts): gemv_mt_v, both passes over one read of the weights
-  //  (gemv_mt has no -DQ2F: two launches, every matrix read twice). Tiled IQ3_S, ARC_IQ3S_TILE: gemv_mt with the IQ3T
-  //  decode; gemv_mt_v reads one superblock a lane)
+  //  (gemv_mt takes -DQ2F with ARC_GEMV_MT_Q2F). Tiled IQ3_S, ARC_IQ3S_TILE: gemv_mt with the IQ3T decode;
+  //  gemv_mt_v reads one superblock a lane)
   m.vk = gemv_v_ok(w) || (w.type == GGML_IQ3_S && !w.iq3t) || (hp.qwen3 && w.type == GGML_Q8_0 && q2_fuse_ && acc <= 1);
   int gr = m.vk ? gemv_v_rows(w) : w.N <= 4096 ? 1 : w.N <= 8192 ? 2 : 4;
   // Below 6 tokens (MTP verification of prose: 2-3 rows) 4 rows per sub-group for the codebook types and for long rows
@@ -529,11 +535,16 @@ void plan_gemv_mt(const GpuWeight& w, int acc, gemm::GemvMtParams& m) const {
     static const int mt_rows = getenv("ARC_GEMV_MT_ROWS") ? std::clamp(atoi(getenv("ARC_GEMV_MT_ROWS")), -1, 8) : -1;
     if (mt_rows >= 1 && !m.vk) gr = mt_rows;
   }
-  // (two-pass mode, 2-4 tokens: gemv_mt_v with the residuals as TB further slots, -DQ2F, both passes in one launch)
-  static const bool mt = getenv("ARC_PRECISE_MT") && atoi(getenv("ARC_PRECISE_MT")) == 1;
-  const bool raw_mt = mt && hp.hc && (w.type == GGML_Q4_K || w.type == GGML_Q5_K || w.type == GGML_Q8_0);
-  m.fused = q2_fuse_ && (m.vk || raw_mt) && acc <= 1;
+  // (two-pass mode, 2-4 tokens: gemv_mt_v (and gemv_mt with ARC_GEMV_MT_Q2F) with residuals as TB further slots)
+  m.fused = q2_fuse_ && (m.vk || (!w.iq3t && gemv_mt_q2f_default())) && acc <= 1;
   m.rows = gemv_mt_rows_by_threads(w, cur_T_, gr, m.fused);
+  if (!m.vk && m.fused) {
+    // (keep rows * tb <= 16 across T = 2..4, including ARC_GEMV_MT_ROWS overrides; B-series promotes >= 15 to 256 GRF)
+    m.rows = std::min(m.rows, 16 / (2 * cur_T_));
+    static std::atomic<bool> q2f_said{false};
+    if (!q2f_said.exchange(true, std::memory_order_relaxed))
+      LOG_INF("inferzero: ARC_GEMV_MT_Q2F: fused two-pass gemv_mt active\n");
+  }
   m.tb = m.fused ? 2 * cur_T_ : cur_T_;
   // (the fused form at rows x slots >= 32 spills with the B-series' 128, ocloc 26.24 bmg-g31: 4 rows and 4 tokens 14-50
   //  scratch messages a thread, 2 rows and 8 tokens 21-55; 16 or fewer none. Kept at 128 until a B60 / B70 MTP A B with
@@ -576,6 +587,14 @@ std::string gemv1_defs(const GpuWeight& w, const gemm::GemvParams& g) {
                            (wide ? " -DGEMV_WIDE=" + std::to_string(wide) : gemv_pf_def(g.pf)) + iq3t_def(w) +
                            gv_words_def(w) + gv_mask_def(w, vk) + gv_sgn_def() + (fz ? std::string() : gv_deep_def(w, vk));
   return defs;
+}
+// (ARC_ZE_GROUP_CHECK, zrt::group_note: the next GEMV reads its weight and writes C's columns c_off .. c_off + N - 1
+//  of T rows, ldc floats apart, so that launches writing other columns of the same rows may share a launch group;
+//  nothing outside a checked group)
+void gemv_group_note(cl_mem raw, cl_mem C, int ldc, int c_off, int N, int T) {
+  if (!zrt::grp_chk) return;
+  zrt::group_note(raw, 0, ((ZMem*)raw)->size, false);
+  zrt::group_note(C, (size_t)c_off * 4, (size_t)N * 4, true, (size_t)ldc * 4, T);
 }
 // the one-token GEMV (gemv / gemv_v; a matrix in host memory the CPU does not take: the GEMV in pieces)
 // (g: the plan's values, plan_gemv above: rows per sub-group (gemv1_rows: enough sub-groups for small
@@ -621,6 +640,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
       int n = std::min(rp, N - r0), co = c_off + r0;
       set_args(k, 0, from(w.raw, (size_t)r0 * row_bytes), n, K, tabs_, aq_, asc_, absum_, M, C, co, a);
       if (g.head && !fz) amax_args(k);  // (the pieces' rows by c_off: one slot over all of them)
+      gemv_group_note(from(w.raw, (size_t)r0 * row_bytes), C, 0, co, n, 1);
       const size_t sgp = (size_t)(n + grows - 1) / grows, lp = vk ? 256 : gemv_wg(sgp);
       size_t gp = (sgp * 16 + lp - 1) / lp * lp;
       launch_bytes(gemv_bytes((uint64_t)row_bytes * n, K, n, 1, a));
@@ -639,6 +659,7 @@ void mm_gemv(const char* name, const GpuWeight& w, const gemm::GemvParams& g, in
   if (g.gdn_conv && !gconv) k = w.g1k[fz];
   set_args(k, 0, w.raw, N, K, tabs_, aq_, asc_, absum_, M, C, c_off, a);
   if (g.head && !fz) amax_args(k);
+  gemv_group_note(w.raw, C, 0, c_off, N, 1);
   uint64_t conv_bytes = 0;
   if (gconv) {  // (after gemv's 11 arguments: no -DGU2 or -DHEAD_AMAX with it, decode.cl GDN_ARG)
     const GdnConvEpi& e = gdn_epi_;
@@ -712,6 +733,9 @@ void mm_gemv_mt(const char* name, const GpuWeight& w, const gemm::GemvMtParams& 
   int N = w.N, K = w.K, M = Mp, T = cur_T_;
   rd_bytes += raw_bytes(w);
   set_args(k, 0, w.raw, N, K, tabs_, aq_, asc_, absum_, M, T, C, ldc, c_off, a);
+  // (a stacked MT_SPLIT launch writes other buffers too: no note, so the check takes its outputs as whole-buffer
+  //  writes)
+  if (!sp) gemv_group_note(w.raw, C, ldc, c_off, N, T);
   if (sp) {  // (decode.cl MT_SPLIT_ARG: the stacked rows' other two destinations and their row bounds)
     mt_split_.used = true;
     set_args(k, 13, mt_split_.C1, mt_split_.ldc1, mt_split_.C2, mt_split_.ldc2, mt_split_.n1, mt_split_.s1,
