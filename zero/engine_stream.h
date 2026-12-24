@@ -31,7 +31,7 @@
       const std::string p = "blk." + std::to_string(il) + ".";
       // (an MTP head from a file of its own is not in the model's expert file: its experts are pinned, pin_mtp_experts)
       if (il == hp.n_layer && (mtp_ext_ || mtp_pin_)) continue;
-      if (f_.find(p + "ffn_gate_exps.weight") || f_.find(p + "ffn_gate_up_exps.weight")) pre[il] = p;
+      if (ExpertStore::has_experts(f_, p)) pre[il] = p;
     }
     return pre;
   }
@@ -242,12 +242,12 @@
         for (const char* n : {"ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight", "ffn_gate_up_exps.weight"}) {
           const GgufTensor* t = f_.find(p + n);
           // (Inkling 2: its BF16 experts written as Q8_0 records, ExpertStore::float_to_q8, docs/inkling2.md I1.7)
-          if (t && !is_w8_type(t->type) && !(hp.inkling && ExpertStore::is_float_type(t->type)))
+          if (t && !is_w8_type(t->type) && !(float_experts_q8() && ExpertStore::is_float_type(t->type)))
             throw std::runtime_error("unsupported expert tensor " + t->name + " (" + ggml_type_name(t->type) +
                                      "): the experts run in a quantized type only (Q8_0 is close to the unquantized model)");
         }
       }
-    xc_->st.float_to_q8 = hp.inkling;
+    xc_->st.float_to_q8 = float_experts_q8();
     // (Qwen4 with --mtp-model: its own block's layer left out above, so an expert file of its own, ExpertStore::fp_extra)
     if (mtp_own_) xc_->st.fp_extra = "the MTP head of " + std::filesystem::path(mtp_file_->path).filename().string();
     xc_->st.open_or_build(f_, path_, pre, hp.n_expert);
@@ -350,6 +350,7 @@
  private:
   void fit_tier_to_complement(XCache& x) {
     ExpertStore& st = x.st;
+    x.xh_auto_ = false;  // (ARC_XHOST unset: =2 only where the tier is found to hold every expert the cache lacks)
     if (!st.ram_cap()) return;
     const double GiB = 1073741824.0;
     const bool say = !tp_on() || opt.tp_rank == 0;  // (a split model: GPU 0 speaks for all, its own figures)
@@ -411,6 +412,7 @@
                     "(%.1f GiB) and room to pack them: the rest are read from the SSD\n", st.ram_cap() / GiB,
                     tp_on() ? " a GPU" : "", (need - st.ram_cap()) / GiB, comp / GiB);
     }
+    x.xh_auto_ = !zrt::integrated() && st.ram_cap() >= need && !gemm_defaults().xhost_auto_off;
   }
   // ARC_XBUF not set (2026-11-27, the user: "only when needed then, like in manoreken2's DeepSeek"): the expert file is
   // read through the OS file cache when the GPU's expert cache and the RAM tier cannot hold every expert, and the RAM
@@ -597,7 +599,7 @@
   // and the floor a dry load counts, expert_floor_bytes)
   void plan_cache_layout(XCache& x) {
     x.st.n_expert = hp.n_expert;
-    x.st.float_to_q8 = hp.inkling;
+    x.st.float_to_q8 = float_experts_q8();
     x.st.layout(f_, expert_prefixes());
     const std::vector<char> keep = expert_keep();
     x.plan(hp.n_layer + 1, hp.n_expert, xstage_records(), keep.empty() ? nullptr : &keep);
@@ -659,6 +661,18 @@
                       (opt.pp_size > 1 ? ".layers" + std::to_string(std::max(0, opt.pp_begin)) + "-" + std::to_string(opt.pp_end) : std::string()) +
                       ".lru";
     fit_tier_to_complement(*xc_);
+    if (XCache::xhost_mode() < 0 && xc_->xhost_hyb() && (!tp_on() || opt.tp_rank == 0))
+      zlog::eprintf("inferzero: experts in the RAM tier read in place on their first use (ARC_XHOST=2): the tier holds "
+                    "every expert the GPU's cache does not; ARC_XHOST=0 turns it off\n");
+    if (XCache::xhost_mode() == 2 && (!tp_on() || opt.tp_rank == 0)) {
+      if (xc_->xhost_hyb())
+        zlog::eprintf("inferzero: ARC_XHOST=2: hybrid RAM-tier zero-copy reads active in complement mode\n");
+      else if (!xc_->st.ram_capacity())
+        zlog::eprintf("inferzero: warning: ARC_XHOST=2 ignored: no RAM tier available\n");
+      else
+        zlog::eprintf("inferzero: warning: ARC_XHOST=2 ignored: complement mode is off "
+                      "(use ARC_XHOST=1 when the RAM tier holds every expert)\n");
+    }
     xbuf_auto();  // (the expert file through the OS file cache where the cache and the tier cannot hold every expert)
     if (!getenv("ARC_XWARM") || atoi(getenv("ARC_XWARM")) != 0) {
       // (each GPU of a split checks the free RAM for itself, so the others' next 1 GiB pieces are left free too)
@@ -831,6 +845,7 @@
   cl_mem xh_tiles_ = nullptr;
   int xh_stride_ = 0;
   std::vector<int> xh_il_;
+  uint64_t xh_sync_gen_ = 0;
   void xhost_record(int il, int NU) {
     if ((int)xh_il_.size() >= kXhVisits) return;
     if (!xh_tiles_) {
@@ -842,11 +857,14 @@
     }
     CL_CHECK(clEnqueueCopyBuffer(cl_.queue, mtiles_, xh_tiles_, 0, xh_il_.size() * xh_stride_ * 4, xh_stride_ * 4, 0,
                                  nullptr, nullptr));
+    xh_sync_gen_ = zrt::D().sync_gen.load(std::memory_order_relaxed);
     xh_il_.push_back(il);
   }
   void xhost_token_start() {
     if (!xh_il_.empty()) {
-      zrt::sync();  // (the token before finished: its lists are in xh_host_; nearly always idle here already)
+      // (skip redundant host sync when a sync already completed after the last xhost_record copy, e.g. logits read;
+      //  same Dev::sync_gen guard as Engine::write_nowait)
+      if (zrt::D().sync_gen.load(std::memory_order_relaxed) == xh_sync_gen_) zrt::sync();
       std::vector<int> ids;
       for (size_t v = 0; v < xh_il_.size(); ++v) {
         const int* tl = xh_host_ + v * xh_stride_;
@@ -1122,7 +1140,11 @@
       std::vector<int> tl(1 + 3 * (size_t)max_t);
       CL_CHECK(clEnqueueReadBuffer(cl_.queue, mtiles_, CL_TRUE, 0, tl.size() * 4, tl.data(), 0, nullptr, nullptr));
       const uint64_t* xa = xc_->xaddr + (size_t)L.il * hp.n_expert;
-      auto valid = [&](uint64_t a) {
+      auto valid = [&](int e, uint64_t a) {
+        if (e >= 0 && e < hp.n_expert && xc_->xh_busy((size_t)L.il * hp.n_expert + e)) {
+          const void* rm = xc_->st.ram_src(L.il, e);
+          if (rm && a == (uint64_t)rm) return true;
+        }
         for (auto& P : xc_->pools)
           for (size_t c = 0; c < P.chunks.size(); ++c) {
             const uint64_t b = (uint64_t)P.chunks[c];
@@ -1133,7 +1155,7 @@
       if (tl[0] < 0 || tl[0] > max_t) zlog::eprintf("XCHECK layer %d T %d: tile count %d\n", L.il, T, tl[0]);
       for (int t = 0; t < std::min(tl[0], max_t); ++t) {
         const int e = tl[1 + 3 * t];
-        if (e < 0 || e >= hp.n_expert || !valid(xa[e])) {
+        if (e < 0 || e >= hp.n_expert || !valid(e, xa[e])) {
           zlog::eprintf("XCHECK layer %d T %d tile %d/%d: expert %d address %llx not in the cache\n", L.il, T, t, tl[0], e,
                   e >= 0 && e < hp.n_expert ? (unsigned long long)xa[e] : 0ull);
           fflush(stderr);
@@ -1142,7 +1164,10 @@
       }
       if (gemm)
         for (int e = 0; e < hp.n_expert; ++e)
-          if (!valid(xa[e])) { zlog::eprintf("XCHECK layer %d gemm: expert %d address invalid\n", L.il, e); _Exit(3); }
+          if (!valid(e, xa[e])) {
+            zlog::eprintf("XCHECK layer %d gemm: expert %d address invalid\n", L.il, e);
+            _Exit(3);
+          }
     }
     // prompt chunks use nearly every expert (128 tokens: ~98 %): read the next layer's missing ones while the GPU
     // works on this one (not across the chunk's end: the next chunk's layer 0 has this layer's parity at times)
@@ -1221,10 +1246,11 @@
       snprintf(m, sizeof m, " | RAM tier %.2f GB, %llu records from it", x.st.ram_bytes() / 1e9, (unsigned long long)x.st.ram_hits.load());
       r += m;
       if (x.st.complement()) {  // (ARC_XTIER_COMP: experts the cache dropped copied in, records reused, none left)
-        snprintf(m, sizeof m, " (complement: %llu demoted, %llu reused, %llu evicted, %llu not kept: tier full, %llu on prompts)",
+        snprintf(m, sizeof m, " (complement: %llu demoted, %llu reused, %llu evicted, %llu not kept: tier full, "
+                 "%llu on prompts; %llu copied in and left there)",
                  (unsigned long long)x.st.comp_demoted.load(), (unsigned long long)x.st.comp_reused.load(),
                  (unsigned long long)x.st.comp_evicted.load(), (unsigned long long)x.st.comp_lost.load(),
-                 (unsigned long long)x.st.comp_scan.load());
+                 (unsigned long long)x.st.comp_scan.load(), (unsigned long long)x.st.comp_kept.load());
         r += m;
         // (issue #133: room of the tier the complement does not get: bytes allocated but holding no expert (and how
         //  many records of each size they hold now), the most bytes at once in records waiting to be published or given
@@ -1296,29 +1322,77 @@
     return i == 0 ? 0 : i == 1 ? (int)li.part[0] : (int)(li.part[0] + li.part[1]);
   }
   // decode_w8 of experts [e0, e0 + G) of matrix i from their records (moe_gemm)
-  void decode_w8_x(const Layer& L, int i, int e0, int G, int N, int K, const char* extra = "") {  // (extra: -DW8_NV16)
+  void decode_w8_x(const Layer& L, int i, int e0, int G, int N, int K, const char* extra = "",
+                   cl_mem tstart = nullptr) {  // (extra: -DW8_NV16 / -DW8_MINS)
     const uint32_t type = L.ex_type[i];
     const int nsb = K / 256;
     if (N % 16) throw std::runtime_error("decode_w8_x: N = " + std::to_string(N) + " is not a multiple of 16");
-    const bool sl = !w8_requant(type) && nsb <= 16 && N % 16 == 0 &&
-                    16 * nsb * raw_padded_sb_bytes(type) <= 32768 && type != GGML_IQ1_M && type != GGML_IQ1_S;
+    static const bool by_type = getenv("ARC_PROF_W8TYPE") != nullptr;
+    const std::string nm = by_type ? std::string("decode_w8_x_") + ggml_type_name(type) : std::string("decode_w8");
+    const int wf = w8_fast_mode();
+    const bool mins = std::string(extra).find("W8_MINS") != std::string::npos;
+    const size_t sb_b = raw_padded_sb_bytes(type);
+    const bool rq_t = !mins && (type == GGML_Q4_K || type == GGML_Q5_K || type == GGML_Q2_K);
+    const bool sl_rq = (wf & 1) != 0 && rq_t && nsb <= 16 && N % 16 == 0 && 16 * nsb * sb_b <= 32768;
+    const bool skip_e = (wf & 2) != 0 && tstart != nullptr;
+    const bool sl = (!w8_requant(type) && nsb <= 16 && N % 16 == 0 && 16 * nsb * sb_b <= 32768 &&
+                     type != GGML_IQ1_M && type != GGML_IQ1_S) || sl_rq;
+    if (wf > 0) w8_fast_log(wf);
     cl_mem tab = xc_->xtab[L.il];
     int NN = G * N, xo = xoff(L, i);
     if (sl) {
+      const int sl_ng = sl_rq && nsb <= 4 && N % 32 == 0 && 32 * nsb * sb_b <= 32768 ? 2 : 1;
       cl_kernel k = kernel("decode", w8dec_grf() + "-DXCACHE -DQT=" + std::to_string(type) + " -DSL_NSB=" +
-                                         std::to_string(nsb) + extra, "decode_w8_sl");
+                                         std::to_string(nsb) +
+                                         (sl_ng > 1 ? " -DSL_NG=" + std::to_string(sl_ng) : std::string()) +
+                                         (sl_rq ? " -DW8_SL_RQ" : "") + (skip_e ? " -DW8_TSTART" : "") + extra,
+                           "decode_w8_sl");
       set_args(k, 0, tab, NN, K, tabs_, moe_wq_, moe_wh_, tab, e0, N, xo);
-      size_t g1 = (size_t)NN * nsb, l1 = (size_t)16 * nsb;
-      run("decode_w8", k, 1, &g1, &l1);
+      if (skip_e) set_args(k, 10, tstart);
+      size_t g1 = (size_t)NN * nsb, l1 = (size_t)16 * sl_ng * nsb;
+      run(nm.c_str(), k, 1, &g1, &l1);
       return;
     }
     size_t lx = 256;
-    while (NN % lx) lx /= 2;
-    cl_kernel k = kernel("decode", w8sb_grf(type, std::string(extra).find("W8_MINS") != std::string::npos) + "-DXCACHE -DQT=" +
-                                         std::to_string(type) + extra + w8sb_defs(), "decode_w8_sb");
+    while ((skip_e ? (size_t)N : (size_t)NN) % lx) lx /= 2;
+    cl_kernel k = kernel("decode", w8sb_grf(type, mins) + "-DXCACHE -DQT=" +
+                                         std::to_string(type) + (skip_e ? " -DW8_TSTART" : "") + extra + w8sb_defs(),
+                         "decode_w8_sb");
     set_args(k, 0, tab, NN, K, tabs_, moe_wq_, moe_wh_, tab, e0, N, xo);
+    if (skip_e) set_args(k, 10, tstart);
     size_t gws[2] = {(size_t)NN, (size_t)nsb}, lws[2] = {lx, 1};
-    run("decode_w8", k, 2, gws, lws);
+    run(nm.c_str(), k, 2, gws, lws);
+  }
+  // (float experts, BF16 / F16 / F32, written as Q8_0 records: ExpertStore::float_to_q8. Inkling 2's, and those in a
+  //  latent space)
+  bool float_experts_q8() const { return hp.inkling || hp.n_embd_exp > 0; }
+  // layer L's standard experts (hp.moe_std): their types, and their rows on the GPU unless they are streamed
+  void load_experts(Layer& L, const std::string& p) {
+    const char* names[3] = {"gate", "up", "down"};
+    const int E = hp.exp_embd();
+    const uint64_t per_expert = (uint64_t)hp.n_ff_exp * E;  // weights of one expert matrix
+    for (int i = hp.expert_gate() ? 0 : 1; i < 3; ++i) {
+      const GgufTensor& t = f_.get(p + "ffn_" + names[i] + "_exps.weight");
+      const uint32_t type = float_experts_q8() && stream_ && ExpertStore::is_float_type(t.type) ? (uint32_t)GGML_Q8_0
+                                                                                                : t.type;
+      const uint64_t K = t.dims.empty() ? 0 : t.dims[0];  // (the shape tested below before anything else of it)
+      if (t.dims.size() != 3 || t.dims[2] != (uint64_t)hp.n_expert || t.nelements() != per_expert * hp.n_expert ||
+          K != (i == 2 ? (uint64_t)hp.n_ff_exp : (uint64_t)E) ||
+          // (every 32-value block type: rows padded with zero blocks as for Gemma 4 26B's (pad_small_block_rows, the
+          //  expert file and pin_mtp_experts alike). Flash Next's MTP head files have Q4_0 or Q8_0 experts; Q8_0 was
+          //  refused here, "unexpected expert tensor blk.48.ffn_down_exps.weight" (gee456, issue #31, 2026-11-17))
+          (K % 256 && !is_per32_type(type)))
+        throw std::runtime_error("unexpected expert tensor " + t.name);
+      if (!is_w8_type(type))
+        throw std::runtime_error("unsupported expert tensor " + t.name + " (" + ggml_type_name(t.type) + ")");
+      if (K % 256 && !stream_) throw std::runtime_error("this model runs with expert streaming only");
+      if (!stream_) L.ex_q[i] = upload_padded(t.type, t.data, t.nbytes);
+      else
+        stream_bytes_ += t.dims[1] * t.dims[2] * (padded_k((int)K) / 256) * raw_padded_sb_bytes(type);
+      L.ex_type[i] = type;
+    }
+    if (!hp.expert_gate()) L.ex_type[0] = L.ex_type[1];  // (no gate matrix: the plan's type rules read up's)
+    if (L.ex_type[0] != L.ex_type[1]) throw std::runtime_error("MoE: gate and up experts of different types");
   }
 
   void load_moe(Layer& L, const std::string& p) {
@@ -1409,7 +1483,8 @@
         L.router = view(0, NR, weight_role(p + "ffn_gate_inp.weight"));
         L.gate_sh = view(NRP, Fs, weight_role(p + "ffn_gate_shexp.weight"));
         L.up_sh = view(NRP + Fs, Fs, weight_role(p + "ffn_up_shexp.weight"));
-        // (ARC_MT_STACK=1: the shared expert's gate | up stacked for BF16-router layers; zero stage/weight bytes)
+        // (the shared expert's gate | up stacked for BF16-router layers: one token's GEMV, and 2-8 rows' with
+        //  ARC_MT_STACK=1; zero stage/weight bytes)
         if (L.router_bf16) L.gu_sh = view(NRP, 2 * Fs, kRoles - 1, false);
       } else {
         L.router = make_weight(GGML_Q8_0, q8.data(), q8.size(), NR, E, weight_role(p + "ffn_gate_inp.weight"));
@@ -1421,27 +1496,7 @@
     }
     const char* names[3] = {"gate", "up", "down"};
     const uint64_t per_expert = (uint64_t)hp.n_ff_exp * E;  // weights of one expert matrix
-    if (hp.moe_std) {
-      for (int i = 0; i < 3; ++i) {
-        const GgufTensor& t = f_.get(p + "ffn_" + names[i] + "_exps.weight");
-        const uint64_t K = t.dims.empty() ? 0 : t.dims[0];  // (the shape tested below before anything else of it)
-        if (t.dims.size() != 3 || t.dims[2] != (uint64_t)hp.n_expert || t.nelements() != per_expert * hp.n_expert ||
-            K != (i == 2 ? (uint64_t)hp.n_ff_exp : (uint64_t)E) ||
-            // (every 32-value block type: rows padded with zero blocks as for Gemma 4 26B's (pad_small_block_rows, the
-            //  expert file and pin_mtp_experts alike). Flash Next's MTP head files have Q4_0 or Q8_0 experts; Q8_0 was
-            //  refused here, "unexpected expert tensor blk.48.ffn_down_exps.weight" (gee456, issue #31, 2026-11-17))
-            (K % 256 && !is_per32_type(t.type)))
-          throw std::runtime_error("unexpected expert tensor " + t.name);
-        if (!is_w8_type(t.type))
-          throw std::runtime_error("unsupported expert tensor " + t.name + " (" + ggml_type_name(t.type) + ")");
-        if (K % 256 && !stream_) throw std::runtime_error("this model runs with expert streaming only");
-        if (!stream_) L.ex_q[i] = upload_padded(t.type, t.data, t.nbytes);
-        else stream_bytes_ += t.dims[1] * t.dims[2] * (padded_k((int)K) / 256) * raw_padded_sb_bytes(t.type);
-        L.ex_type[i] = t.type;
-      }
-      if (L.ex_type[0] != L.ex_type[1]) throw std::runtime_error("MoE: gate and up experts of different types");
-      return;
-    }
+    if (hp.moe_std) return load_experts(L, p);
     for (int i = 0; i < 3; ++i) {
       const GgufTensor& q = f_.get(p + "ffn_" + names[i] + "_exps.weight");
       const GgufTensor& s = f_.get(p + "ffn_" + names[i] + "_exps.scale");
@@ -1525,7 +1580,7 @@
             ggml_type_name(li.type[0]));
   }
 
-  // Gemma 4 26B-A4B experts of layer L (see layer_gemma_ffn): router rows padded to router_rows() (zeros past the
+  // Gemma 4 26B-A4B experts of layer L (see gemma_experts): router rows padded to router_rows() (zeros past the
   // experts), the norms and scales, the experts (streamed: the expert file; else gate / up taken apart from
   // ffn_gate_up_exps, the down rows padded to whole superblocks)
   void load_moe_gemma(Layer& L, const std::string& p) {
@@ -1590,7 +1645,7 @@
 
   void load_attn(Layer& L, const std::string& p) {
     {
-      // (Qwen3 dense: q, k, v as one stack, its output rows [q | k | v] as layer_qwen3_attn lays them out; L.wk / L.wv
+      // (Qwen3 dense: q, k, v as one stack, its output rows [q | k | v] as layer_float_attn lays them out; L.wk / L.wv
       //  stay empty. Qwen3-ASR, one token at 2048 of context: q + k + v 0.166 -> 0.139 ms a layer, gate + up (load_weights)
       //  0.437 -> 0.414; generation 23.8 -> 25.1 tok/s, the 2:34 recording's 507 tokens 19.97 -> 19.56 s (mean of 3); logits
       //  bit-identical)
@@ -1638,17 +1693,21 @@
         }
         // (a layer's rows: the context's, or its ring's, att_cap: Muse Glimmer's sliding layers)
         const size_t cap = (size_t)att_cap(L.att, ctx), kvb = (size_t)hp.n_head_kv * cap * hp.head_dim * 2;
-        // int8 attention: K/V int8 in 16-key blocks + per-row scales (Qwen: SB = 1, sb_opt); f32 attention: f16 K/V rows
-        const size_t kvi = opt.attn_int8 ? kvb : 64, scb = opt.attn_int8 ? (size_t)hp.n_head_kv * cap * 4 : 64;
-        L.kc = buf(opt.attn_int8 ? 64 : kvb);
-        L.vc = buf(opt.attn_int8 ? 64 : kvb);
+        // int8 attention: K/V int8 in 16-key blocks + scales (Qwen: SB = 1, Qwen4 KV8: 4; sb_opt);
+        // f32 attention: f16 K/V rows
+        const size_t kvi = opt.attn_int8 ? kvb : 64;
+        const size_t scb = opt.attn_int8 ? (size_t)hp.n_head_kv * cap * kv8_sb(hp.head_dim) * 4 : 64;
+        const size_t ringb = (size_t)hp.n_head_kv * (size_t)kv8_ring() * hp.head_dim * 2;
+        const size_t kcb = opt.attn_int8 ? (ringb ? ringb : 64) : kvb;
+        L.kc = buf(kcb);
+        L.vc = buf(kcb);
         // (ARC_KV_V4R: V in 4 bits, half of K's bytes; zeros are its empty nibbles, read with a zero scale)
         const size_t vqb = kv_v4r() ? kvi / 4 : kvi / 2;
         L.kq = buf(kvi / 2);
         L.vq = buf(vqb);
         L.ksc = buf(scb);
         L.vsc = buf(scb);
-        for (cl_mem m : {L.kc, L.vc}) fill(m, opt.attn_int8 ? 64 : kvb);
+        for (cl_mem m : {L.kc, L.vc}) fill(m, kcb);
         fill(L.kq, kvi / 2);
         fill(L.vq, vqb);
         for (cl_mem m : {L.ksc, L.vsc}) fill(m, scb);

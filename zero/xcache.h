@@ -386,14 +386,42 @@ struct XCache {
   // takes slots away (a launch that ran out of memory), so the engine checks it at each layer, not only at the token's
   // start. The layers that skip ensure() leave the LRU order as it was; with every expert cached it is never used.
   bool all_in_ok = false;
-  static bool xhost_env() {
-    static const bool v = getenv("ARC_XHOST") && atoi(getenv("ARC_XHOST")) != 0;
+  // (-1: ARC_XHOST not set, =2 where the load found that it pays: xh_auto_)
+  static int xhost_mode() {
+    static const int v = getenv("ARC_XHOST") ? atoi(getenv("ARC_XHOST")) : -1;
     return v;
   }
+  static bool xhost_env() { return xhost_mode() == 1; }
   // (never in complement mode, 2026-12-18: the tier is then smaller than the experts, its records come and go with the
   //  cache, and one the load read in at its own size was given back at the slot's (ExpertStore::tier_bytes), over its
   //  neighbour. The load says so, zero/engine_stream.h)
   bool xhost() const { return xhost_env() && !comp(); }
+  // (ARC_XHOST=2: hybrid zero-copy in complement mode; 1st RAM-tier hit reads over PCIe, 2nd promotes to VRAM.
+  //  Lifetime: a published record handed to xaddr is pinned in xh_pin_ for the active layer and never unhooked by
+  //  tier_evict / commit_front / settle_pf / queue_copy until the next blocking routing read / zrt::sync() calls
+  //  xh_release(), which clears xh_pin_ and restores xaddr_def_ so no dangling host pointer remains.)
+  //  The default with ARC_XHOST unset (2026-12-21, the user: "if the condition is met then ARC_XHOST=2 active"): on
+  //  a discrete card whose RAM tier holds every expert its cache lacks, so that no expert is read from the SSD
+  //  (Engine::fit_tier_to_complement sets xh_auto_). Owners' runs: a B70 with 60 % of Qwen4 Q8_0's experts cached
+  //  +34 % with one conversation (#122), two B60s at x8 / x8 and a B580 no change, an A770 +1.8 %; where the tier was
+  //  short and the rest came from the SSD, two B60s on a x4 chipset link lost 5 % with one conversation (#121), and
+  //  Flash Next over two A770s from a cold start 3.9 % (#237).
+  bool xh_auto_ = false;
+  bool xhost_hyb() const {
+    return (xhost_mode() == 2 || (xhost_mode() < 0 && xh_auto_)) && comp() && st.ram_capacity() > 0;
+  }
+  std::vector<uint8_t> ram_seen_;
+  uint64_t xaddr_def_ = 0;
+  std::vector<uint8_t> xh_pin_;
+  std::vector<size_t> xh_held_;
+  bool xh_busy(size_t key) const { return key < xh_pin_.size() && xh_pin_[key] != 0; }
+  void xh_release() {
+    for (size_t k : xh_held_) {
+      if (k < xh_pin_.size()) xh_pin_[k] = 0;
+      if (k < where.size() && where[k] < 0 && xaddr && xaddr_def_) xaddr[k] = xaddr_def_;
+    }
+    xh_held_.clear();
+  }
   // (ARC_XHOST: layer l's experts ids[0..n) used by the token before, its routing read without a wait: the cached
   //  ones to the LRU front, the others copied into slots in the background (fill: from the tier, every expert there))
   void xhost_note(int l, const int* ids, size_t n) {
@@ -469,6 +497,8 @@ struct XCache {
     wait_ens(0);
     wait_ens(1);
     zrt::sync();
+    // (keep xh_held_ pinned across shrink(): oom_hook retries the active layer's kernel, which still reads host-RAM
+    //  records from xaddr; shrink() only frees a VRAM pool chunk outside those addresses until ensure() / comp_reset())
     settle_imm();  // (complement mode: the demotions out of the slots given back below have run; nothing waits now)
     Pool* P = nullptr;
     for (auto& Q : pools) {
@@ -481,7 +511,17 @@ struct XCache {
     const int s0 = (int)(P->chunks.size() - 1) * per;
     char* base = (char*)P->chunks.back();
     const uint64_t bytes = (uint64_t)(P->n - s0) * P->rec + 65536;
-    std::vector<int> rescue;
+    const auto in_use = [&](int k) {  // (an expert the current layer reads)
+      return k >= 0 && k / NE == last_l && last_seen.size() == (size_t)NE && last_seen[k % NE];
+    };
+    // (the places of the piece's experts in use, found before anything is unlinked: too few of them, and the pool
+    //  stays whole. It returned halfway until 2026-12-24, the piece's slots out of the list)
+    std::vector<int> rescue, to;
+    for (int s = s0; s < P->n; ++s)
+      if (in_use(P->key[s])) rescue.push_back(s), rescue.push_back(P->key[s]);
+    for (int t = P->tail; t >= 0 && to.size() < rescue.size() / 2; t = P->prev[t])
+      if (t < s0 && !in_use(P->key[t])) to.push_back(t);
+    if (to.size() < rescue.size() / 2) return false;
     for (int s = s0; s < P->n; ++s) {
       const int k = P->key[s];
       // (a slot a failed prefetch freed keeps its place in the list: out of it too, before the arrays shrink)
@@ -492,13 +532,9 @@ struct XCache {
       unlink(*P, s);
       where[k] = -1;
       P->key[s] = -1;
-      if (k / NE == last_l && last_seen.size() == (size_t)NE && last_seen[k % NE]) rescue.push_back(s), rescue.push_back(k);
     }
     for (size_t i = 0; i < rescue.size(); i += 2) {
-      const int from = rescue[i], k = rescue[i + 1];
-      int t = P->tail;  // (a slot outside the piece that the current layer does not use)
-      while (t >= 0 && P->key[t] >= 0 && P->key[t] / NE == last_l && last_seen[P->key[t] % NE]) t = P->prev[t];
-      if (t < 0) return false;
+      const int from = rescue[i], k = rescue[i + 1], t = to[i / 2];
       unlink(*P, t);
       if (P->key[t] >= 0) where[P->key[t]] = -1;
       P->key[t] = k;
@@ -559,6 +595,9 @@ struct XCache {
     plan(n_layers, n_expert, stage_records, keep);
     where.assign((size_t)NL * NE, -1);
     fresh_.assign((size_t)NL * NE, 0);
+    ram_seen_.assign((size_t)NL * NE, 0);
+    xh_pin_.assign((size_t)NL * NE, 0);
+    xh_held_.clear();
     seg.in.assign((size_t)NL * NE, 0);
     // (+ one row: an expert id of NE, which the routing kernel leaves when a row's logits are NaN, reads the next
     // row's entry; every entry always holds a valid address, see set_cache)
@@ -566,7 +605,8 @@ struct XCache {
     memset(xaddr, 0, (size_t)(NL + 1) * NE * 8);
     for (int l = 0; l < NL; ++l) xtab.push_back(zrt::wrap(xaddr + (size_t)l * NE, (size_t)NE * 8));
     for (int h = 0; h < 2; ++h) {
-      stage[h] = (char*)zrt::host_alloc(stage_rec * S);
+      // (no record: a layer split's stage without a MoE layer, where a size of 0 is refused)
+      stage[h] = (char*)zrt::host_alloc(std::max<size_t>(stage_rec, 64) * S);
       stage_e[h].clear();
     }
   }
@@ -631,12 +671,14 @@ struct XCache {
       P.next.assign(P.n, -1);
       cache_bytes += (uint64_t)P.n * P.rec;
     }
+    if (pools.empty()) return;  // (a layer split's stage without a MoE layer: no experts, no slots)
     // every table entry points at a slot of the largest record size until ensure() sets it: an expert id the
     // kernels read without the host having seen it (out of range after NaN logits) reads valid memory, as the
     // OpenCL buffers of the former OpenCL engine did, instead of faulting
     const Pool* big = &pools[0];
     for (auto& P : pools) if (P.rec > big->rec) big = &P;
-    for (size_t i = 0; i < (size_t)(NL + 1) * NE; ++i) xaddr[i] = (uint64_t)big->addr[0];
+    xaddr_def_ = (uint64_t)big->addr[0];
+    for (size_t i = 0; i < (size_t)(NL + 1) * NE; ++i) xaddr[i] = xaddr_def_;
     for (const Pin& p : pins_) set_pin_row(p);  // (pinned layers keep their own records)
   }
   // A layer whose experts all sit in one device buffer of their own, `rec` bytes each from `base` (Qwen3.8 Flash Next's
@@ -885,14 +927,14 @@ struct XCache {
     warm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (tier_fill_on() && comp() && st.ram_capacity() > 0) warm_tier(want);
   }
-  // ARC_XTIER_FILL=1 (2026-12-18, #133; off until an owner measures it): complement mode's tier filled at load with the
-  // experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first requests
-  // read those experts from the SSD, one miss at a time.
+  // ARC_XTIER_FILL (2026-12-18, #133; on since 2026-12-24, =0 turns it off): complement mode's tier filled at load
+  // with the experts no slot took. Without it the tier starts empty and gets only what the cache drops, so the first
+  // requests read those experts from the SSD, one miss at a time.
   // want: the saved state's lists (the last run's cached experts, the most recent first): its experts without a slot
   // now come first, then the first of every layer. Published with the first of them last, so tier_evict takes it last.
   // tier_floor: the RAM left free, read again before each batch that needs a new piece of pinned memory
   static bool tier_fill_on() {
-    static const bool on = getenv("ARC_XTIER_FILL") && atoi(getenv("ARC_XTIER_FILL")) != 0;
+    static const bool on = !getenv("ARC_XTIER_FILL") || atoi(getenv("ARC_XTIER_FILL")) != 0;
     return on;
   }
   uint64_t tier_floor = 4ull << 30;
@@ -931,7 +973,7 @@ struct XCache {
     loadp::step(what, all, all);
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     zlog::eprintf("inferzero: RAM tier filled from the SSD: %.2f GB in %.1f s, %zu of the %zu experts the GPU's cache "
-                  "does not hold%s (ARC_XTIER_FILL=1)\n", F.bytes / 1e9, s, got.size(), keys.size(),
+                  "does not hold%s (ARC_XTIER_FILL=0: off)\n", F.bytes / 1e9, s, got.size(), keys.size(),
                   F.no_room   ? "; stopped to leave the system's RAM free"
                   : F.refused ? "; stopped because no more pinned memory could be allocated"
                   : F.full    ? "; the tier is full"
@@ -1096,7 +1138,7 @@ struct XCache {
           if (pf_.joinable()) break;
           const int h = l % 2;
           if (stage_layer[h] == l && std::find(stage_e[h].begin(), stage_e[h].end(), e) != stage_e[h].end()) continue;
-          if (st.ram_src(l, e) == F.src[j])
+          if (st.ram_src(l, e) == F.src[j] && !xh_busy((size_t)key))
             if (char* r = st.unhook(l, e)) st.give_back(st.layers[l].rec, r), ++st.comp_reused;
         }
       for (auto [key, s] : F.ent) {
@@ -1130,6 +1172,7 @@ struct XCache {
   ze_event_pool_handle_t tc_pool_ = nullptr;
   ze_event_handle_t tc_ev_ = nullptr;
   bool tc_live_ = false;                                 // (tc_ev_ appended, not waited for yet)
+  bool tc_kept_ = false;                                 // (this ensure() copies from records that stay: tc_ev_ too)
   // 1-token ensure() copy-engine sync (per staging half h = l % 2): signalled on zrt::copy_list() once a layer's
   // demotions and miss copies finish, waited on by zrt::imm() (device scope: cache invalidation) before the missed
   // experts' kernels run, and by wait_ens(h) before stage[h] is reused or freed.
@@ -1177,7 +1220,10 @@ struct XCache {
   // tier_evict meets no entry of an old tier. The records listed go with the store, which frees every record it made
   void comp_reset() {
     tc_live_ = false;
-    tc_dem_.clear(), tc_free_.clear(), pf_dem_.clear(), pf_hits_.clear(), tq_.clear();
+    tc_dem_.clear(), tc_free_.clear(), pf_dem_.clear(), pf_hits_.clear(), tq_.clear(), kept_.clear();
+    tc_kept_ = false;
+    ram_seen_.assign(ram_seen_.size(), 0);
+    xh_release();
   }
   // ensure's demotions and freed records settled: the host waits for the compute list to pass them (it has, nearly
   // always: they were queued before the layers that came since), then they enter the tier / become free
@@ -1194,9 +1240,13 @@ struct XCache {
   void settle_pf(bool ok) {
     if (ok) {
       for (const Demo& d : pf_dem_) tier_publish(d.l, d.e, d.rec);
+      // (a prompt's: the records stay where the next prefetch's demotions find room without them, tier_keep)
+      size_t give = pf_hits_.empty() ? 0 : tier_short(pf_hits_[0].first / NE, pf_hits_.size(), 0);
       for (auto& [key, src] : pf_hits_) {
         const int l = key / NE, e = key % NE;
-        if (fill_busy((size_t)key) || st.ram_src(l, e) != src) continue;
+        if (give == 0) { tier_kept(l, e, src); continue; }
+        --give;
+        if (fill_busy((size_t)key) || xh_busy((size_t)key) || st.ram_src(l, e) != src) continue;
         if (char* r = st.unhook(l, e)) st.give_back(st.layers[l].rec, r), ++st.comp_reused;
       }
     }
@@ -1219,10 +1269,20 @@ struct XCache {
   }
   void tier_publish(int l, int e, char* rec) {
     if (!st.publish(l, e, rec)) return;
-    tq_.push_back({l * NE + e, rec});
+    const size_t key = (size_t)l * NE + e;
+    if (key < ram_seen_.size()) ram_seen_[key] = 0;
+    tq_.push_back({(int)key, rec});
     if (tq_.size() > 2 * (size_t)NL * NE)  // (stale entries swept now and then: the list stays near the tier's size)
       for (auto it = tq_.begin(); it != tq_.end();)
         it = st.ram_src(it->first / NE, it->first % NE) == it->second ? std::next(it) : tq_.erase(it);
+  }
+  // (something may still read expert e of layer l's record: tier_evict's list. A deep prefetch's layer from the moment
+  //  its slots are taken: its thread copies from the records)
+  bool tier_in_use(int l, int e) const {
+    const size_t key = (size_t)l * NE + e;
+    const int h = l % 2;
+    return l == ens_l_ || l == last_l || l == pf_layer_ || fill_busy(key) || xh_busy(key) ||
+           (stage_layer[h] == l && std::find(stage_e[h].begin(), stage_e[h].end(), e) != stage_e[h].end());
   }
   // (first the oldest of the same size (the same slot, where the sizes share one: any record, ExpertStore::tier_bytes),
   //  its record taken whole, as before; none of that size to take (a file with
@@ -1235,10 +1295,7 @@ struct XCache {
         const int key = it->first, l = key / NE, e = key % NE;
         if (st.ram_src(l, e) != it->second) { it = tq_.erase(it); continue; }
         ++scanned;
-        const int h = l % 2;
-        const bool staged = stage_layer[h] == l && std::find(stage_e[h].begin(), stage_e[h].end(), e) != stage_e[h].end();
-        if ((pass == 0 && st.tier_bytes(st.layers[l].rec) != st.tier_bytes(rec)) || l == ens_l_ || l == last_l || (pf_.joinable() && l == pf_layer_) ||
-            fill_busy((size_t)key) || staged) {
+        if ((pass == 0 && st.tier_bytes(st.layers[l].rec) != st.tier_bytes(rec)) || tier_in_use(l, e)) {
           ++it;
           continue;
         }
@@ -1254,6 +1311,61 @@ struct XCache {
     }
     return nullptr;
   }
+  // A prompt's experts copied from the tier keep their records (2026-12-24, ARC_XTIER_KEEP=0: they leave it at once, as
+  // generation's do). A prompt's misses go to the back of the list and are the next layers' victims, so each was copied
+  // back out one or two layers after it came in: as many bytes out as in, on the engine that brings the next layer's.
+  // An expert whose record is still there needs no copy out (demote). About two layers' experts are then in both
+  // places, in the room the tier has beyond the complement (xram::pack_room). tier_short: how many of a call's n
+  // records must still be given back, so that the demotions queued next find one each: its own (dirty) and those of
+  // the next n slots' (and a quarter's) experts from the back of the list that have no record
+  static bool tier_keep() {
+    static const bool on = !getenv("ARC_XTIER_KEEP") || atoi(getenv("ARC_XTIER_KEEP")) != 0;
+    return on;
+  }
+  size_t tier_short(int l, size_t n, size_t dirty) const {
+    if (!tier_keep()) return n;
+    const Pool& P = pools[pool_of[l]];
+    size_t ahead = 0;
+    for (int s = P.tail; s >= 0 && ahead < n + n / 4 + 1; s = P.prev[s]) {
+      const int k = P.key[s];
+      if (k >= 0 && k / NE == l) continue;  // (this layer's slots are not taken while it runs)
+      ++ahead;
+      if (k >= 0 && !st.ram_src(k / NE, k % NE)) ++dirty;
+    }
+    const uint64_t room = st.comp_avail(st.layers[l].rec);
+    return room >= dirty ? 0 : (size_t)std::min<uint64_t>(n, dirty - room);
+  }
+  // (kept_: the experts in both places, oldest first. One whose slot was taken since is the tier's alone: its entry is
+  //  dropped when met)
+  std::list<int> kept_;
+  void tier_kept(int l, int e, const void* src) {
+    if (st.ram_src(l, e) != src) return;
+    ++st.comp_kept;
+    kept_.push_back(l * NE + e);
+    if (kept_.size() > 2 * (size_t)NL * NE) {  // (swept now and then, as tq_)
+      std::vector<uint8_t> have((size_t)NL * NE, 0);
+      for (auto it = kept_.begin(); it != kept_.end();) {
+        const bool drop = where[*it] < 0 || have[*it];
+        have[*it] = 1;
+        it = drop ? kept_.erase(it) : std::next(it);
+      }
+    }
+  }
+  // the record of an expert the cache holds too, for a demotion that found no free one: nothing is lost by it
+  char* tier_unkeep(uint64_t rec) {
+    if (tc_live_) return nullptr;  // (an ensure()'s copies may still read theirs)
+    int scanned = 0;
+    for (auto it = kept_.begin(); it != kept_.end() && scanned < 4096;) {
+      const int key = *it, l = key / NE, e = key % NE;
+      if (where[key] < 0 || !st.ram_src(l, e)) { it = kept_.erase(it); continue; }
+      ++scanned;
+      if (st.tier_bytes(st.layers[l].rec) != st.tier_bytes(rec) || tier_in_use(l, e)) { ++it; continue; }
+      kept_.erase(it);
+      ++st.comp_reused;
+      return st.unhook(l, e);
+    }
+    return nullptr;
+  }
   // a record for a demotion of expert key off slot address src, copied on list `cl`: pushed to `out`; false: none
   bool demote(int key, const void* src, ze_command_list_handle_t cl, std::vector<Demo>& out,
               std::map<uint64_t, std::vector<char*>>* chain = nullptr) {
@@ -1266,6 +1378,7 @@ struct XCache {
       if (it != chain->end() && !it->second.empty()) d = it->second.back(), it->second.pop_back();
     }
     if (!d) d = st.comp_new(rec);
+    if (!d) d = tier_unkeep(rec);
     // (a prompt chunk with the tier full: the demotion is dropped, no older record evicted for it (#123, 2026-12-09).
     //  A chunk sweeps the layers in order and touches nearly every expert, so evicting the record demoted longest ago
     //  took exactly what the next chunk needed: a B580 Qwen3.6 35B read ~7x the shortfall a pass. bench/xtrace_sim
@@ -1684,6 +1797,7 @@ struct XCache {
     const zrt::WhyDefault why_("expert cache: ensure");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     trace_ensure(l, ids, n, prompt);
     ens_l_ = l;  // (complement mode: tier_evict leaves this layer's records alone)
+    xh_release();  // (prior layer's routing read / zrt::sync() already drained any kernel reading old xh_held_ ptrs)
     prompt_now_.store(prompt, std::memory_order_relaxed);
     // (a deep prefetch of another layer keeps running, unless it uses this layer's staging half)
     if (pf_layer_ < 0 || pf_layer_ == l || pf_layer_ % 2 == l % 2) join();
@@ -1708,12 +1822,34 @@ struct XCache {
     // takes every new expert to the front then loses the next layers' experts each time (Qwen3.6 35B, 97 % cached:
     // 7637 records read for a 9000-token prompt instead of 846). The same for what a layer-major segment brought in,
     // until it ends: SegmentOrder
+    const bool xh_hyb = !prompt && !dummy_rest && xhost_hyb();
+    if (xh_hyb) settle_imm();
     for (size_t i = 0; i < n; ++i) {
       const int e = ids[i];
       if (!mine(e) || seen[e]) continue;
       seen[e] = 1;
       const int s = where[(size_t)l * NE + e];
-      if (s < 0) { miss.push_back(e); continue; }
+      if (s < 0) {
+        if (xh_hyb) {
+          const size_t key = (size_t)l * NE + e;
+          if (!fill_busy(key)) {
+            if (const void* rm = st.ram_src(l, e)) {
+              if (!ram_seen_[key]) {
+                ram_seen_[key] = 1;
+                xh_pin_[key] = 1;
+                xh_held_.push_back(key);
+                ++misses;
+                ++st.ram_hits;
+                xa[e] = (uint64_t)rm;
+                continue;
+              }
+              ram_seen_[key] = 0;
+            }
+          }
+        }
+        miss.push_back(e);
+        continue;
+      }
       if (prompt) ++p_hits; else ++hits;
       uint8_t& fr = fresh_[(size_t)l * NE + e];
       unlink(P, s);
@@ -1854,12 +1990,25 @@ struct XCache {
             v.second = -1;
           }
       };
+      size_t give = SIZE_MAX;  // (generation's records all leave the tier; a prompt's: tier_short)
+      if (cm && prompt) {
+        size_t dirty = 0;
+        for (const auto& v : vkey) dirty += v.second >= 0 && !st.ram_src(v.second / NE, v.second % NE);
+        give = tier_short(l, copies.size(), dirty);
+      }
       auto queue_copy = [&](const Copy& c, const void* src) {
         demote_slot(c.slot);
         ZE_CHECK(zeCommandListAppendMemoryCopy(cl_copy(), P.addr[c.slot], src, st.layers[l].rec, nullptr, 0, nullptr));
         if (cm) {  // (copied from the tier: the expert leaves it, its record free for this call's next demotions)
           const int e = P.key[c.slot] % NE;
-          if (!fill_busy((size_t)l * NE + e) && src == st.ram_src(l, e))
+          if (src != st.ram_src(l, e)) return;
+          if (give == 0) {
+            tier_kept(l, e, src);
+            tc_kept_ = true;
+            return;
+          }
+          if (give != SIZE_MAX) --give;
+          if (!fill_busy((size_t)l * NE + e) && !xh_busy((size_t)l * NE + e))
             if (char* r = st.unhook(l, e)) chain[st.tier_bytes(st.layers[l].rec)].push_back(r), ++st.comp_reused;
         }
       };
@@ -1920,8 +2069,8 @@ struct XCache {
       //  hang or lost device in that wait is not swallowed: it is the error that goes on, the original one dropped, so
       //  the run stops as a device error, PR #165 review)
       std::exception_ptr wait_err;
-      if (use_copy) {
-        try { zrt::list_wait(copy_cl); } catch (...) { wait_err = std::current_exception(); }
+      if (use_copy || tc_kept_) {  // (copies from records that stay in the tier: no event was appended for them yet)
+        try { zrt::list_wait(use_copy ? copy_cl : zrt::imm()); } catch (...) { wait_err = std::current_exception(); }
       }
       // (a failed read, sync or copy: the misses whose copies are not queued yet leave the cache, as drop_prefetch
       // does, else they would stay cached with whatever their slots held; their xaddr entries keep pointing at
@@ -1938,6 +2087,7 @@ struct XCache {
       stage_layer[h] = -1;
       // (complement mode: this call's demotions and freed records are left unused, as their copies may not have run)
       tc_dem_.clear(), tc_free_.clear();
+      tc_kept_ = false;
       if (wait_err) std::rethrow_exception(wait_err);
       throw;
     }
@@ -1946,7 +2096,8 @@ struct XCache {
       for (auto& [rec, v] : chain)
         for (char* p : v) tc_free_.push_back({rec, p});
       note_wait();
-      if (!tc_dem_.empty() || !tc_free_.empty()) {
+      if (!tc_dem_.empty() || !tc_free_.empty() || tc_kept_) {
+        tc_kept_ = false;
         if (!tc_pool_) {
           ze_event_pool_desc_t pd{ZE_STYPE_EVENT_POOL_DESC, nullptr, 0x1 /* host visible */, 1};
           ZE_CHECK(zeEventPoolCreate(zc, &pd, 1, &zrt::D().dev, &tc_pool_));

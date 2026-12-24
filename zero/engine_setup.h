@@ -277,6 +277,8 @@
     };
     hp.gemma = true;
     hp.swa_rings = true;
+    hp.post_norms = true;  // (at the file's eps)
+    hp.geglu = true;
     // the float attention's K rows in f16 instead of f32 (as Qwen3 dense has them; ARC_G4_KF16=0: f32 as before
     // 2026-11-11): half the K memory, so more context. The same speed on the laptop (its prompt attention is bound by
     // instructions, not bytes); KL against f32 as before: 20 tokens 12B 0.00000, E4B 0.00395 (0.00389), 26B 0.01013
@@ -291,7 +293,7 @@
     hp.hd_swa = I("attention.key_length_swa", hp.hd_full);
     hp.head_dim = std::max(hp.hd_full, hp.hd_swa);
     hp.n_swa = I("attention.sliding_window", 0);
-    hp.eps = (float)f_.get_float(a + ".attention.layer_norm_rms_epsilon", 1e-6);
+    hp.post_eps = hp.eps = (float)f_.get_float(a + ".attention.layer_norm_rms_epsilon", 1e-6);
     hp.rope_base = (float)f_.get_float(a + ".rope.freq_base", 1e6);
     hp.rope_base_swa = (float)f_.get_float(a + ".rope.freq_base_swa", 1e4);
     hp.softcap = (float)f_.get_float(a + ".final_logit_softcapping", 0.0);
@@ -349,7 +351,13 @@
   //  tpw keys; Gemma 4 keeps the rule of 3, 2, 1 here. The plan's default for Qwen is the 4 above)
   int attn_hs() const {
     const int hpg = hp.n_head / hp.n_head_kv;
-    return hp.gemma ? attn_hs_for(hpg) : attn_plan().hs;
+    if (hp.gemma) return attn_hs_for(hpg);
+    const int hs = attn_plan().hs;
+    // (the precise KV8 cache's SB=4 path spills attn_q8 at HS=4 even at 256 registers (1,408-1,664 B a thread on the
+    //  A750); two q heads a sub-group has no spill and keeps the 512 work-item group with tpw 32 / nsp. Flash Next has
+    //  12 q heads a kv head: two a sub-group make 6 sub-groups, not a power of two (check_dims), so three)
+    if (kv8_sb(hp.head_dim) <= 1 || hs <= 2) return hs;
+    return gemm::attn_pow2(hpg / 2) && hpg % 2 == 0 ? 2 : attn_hs_for(hpg);
   }
   static int attn_hs_for(int hpg) { return gemm::attn_hs_for(hpg); }
   int attn_nsp() const { return hp.n_head / hp.n_head_kv / attn_hs(); }
@@ -357,20 +365,23 @@
   //  ps_* values since 2026-12-05, off by default (pns 0); ARC_ATTN_PLAN=ps,pns=,phg=,ptt=,ptpw=[,from=], or its alias
   //  ARC_QWEN_PS="pns,phg,ptt,tpw[,from]" (bench/attn_bench ATT_PS / ATT_TPW for the search))
   // (tokens a work-group: 32 / nsp by default, 512 work-items; the plan's tpw key for Qwen)
-  int attn_tpw() const { return hp.gemma ? 32 / attn_nsp() : attn_plan().tpw; }
-  // int8 attention scale blocks per row: Gemma 4 one per 64 dims (its V rows have a few large dims, which a single
-  // row scale lets swamp the others: measured against an f32 reference), Qwen one per row (as accurate there, faster)
-  std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(hp.swa_rings ? hd / 64 : 1); }
+  int attn_tpw() const {
+    return hp.gemma || (kv8_sb(hp.head_dim) > 1 && attn_plan().hs > 2) ? 32 / attn_nsp() : attn_plan().tpw;
+  }
+  // int8 attention scale blocks per row: Gemma 4 and the precise KV8 cache one per 64 dims, other Qwen caches one a row
+  std::string sb_opt(int hd) const { return " -DSB=" + std::to_string(kv8_sb(hd)); }
+  std::string kv8_ring_opt() const { return kv8_ring() > 0 ? " -DKV8_RING=" + std::to_string(kv8_ring()) : ""; }
   // ARC_KV_V4R=1 (opt-in, KL-checked): the int8 cache's V rotated per head (a fixed sign per dim, then Walsh-Hadamard)
   // and stored in 4 bits, half its bytes (kernels/ops_attn.cl -DV4R): K / V 520 -> 392 bytes a position and kv head.
   // Only where V is the int8 cache of the Qwen attention with one scale a row and 256-dim heads: Qwen3.5 / 3.6 / 3.8
-  // and Qwen4's fast mode; not Qwen4's precise mode (f16 rows), Qwen3 dense, Gemma 4, DeepSeek-V4.1 or Inkling 2,
-  // whose caches are their own. Every program builds the same choice (the switch read once, the rest from the model),
-  // the shards of a split model included. With it unset every build option and buffer is as before
+  // and Qwen4's / Flash Next's fast mode (not the precise mode's int8 cache, four scale blocks a row); not Qwen3
+  // dense, Gemma 4, DeepSeek-V4.1 or Inkling 2, whose caches are their own. Every program builds the same choice (the
+  // switch read once, the rest from the model), the shards of a split model included. With it unset every build option
+  // and buffer is as before
   bool kv_v4r() const {
     static const bool on = getenv("ARC_KV_V4R") && atoi(getenv("ARC_KV_V4R")) != 0;
     return on && opt.attn_int8 && !hp.gemma && !hp.swa_rings && !hp.qwen3 && !hp.ds41 && !hp.inkling &&
-           hp.head_dim == 256;
+           hp.head_dim == 256 && kv8_sb(hp.head_dim) == 1;
   }
   std::string v4r_opt() const { return kv_v4r() ? " -DV4R" + v4w_opt() : ""; }
   // ARC_KV_V4R_WIN=N (opt-in, with ARC_KV_V4R=1; N keys, rounded up to whole 64-key steps): the last N keys of the
@@ -520,8 +531,47 @@
     }
     return gdn_conv_src_;
   }
-  std::string gdn_conv_src_, hc_sg_src_;
   std::string q8x_src_;
+  std::string gdn_conv_src_;
+  // (moe_gateup_q -DGU_SWQ, ARC_MOE_GU_SWQ: ops.cl's swq block, silu / gelu_tanh / quant_store16 / swiglu_sb, in front
+  //  of decode.cl, so the shared expert's quantization is swiglu_quant's own code)
+  const std::string& swq_src() {
+    if (swq_src_.empty()) {
+      const std::string& o = ops_.for_kernel("swiglu_quant");
+      const size_t a = o.find("// ---- swq begin"), b = o.find("// ---- swq end");
+      if (a == std::string::npos || b == std::string::npos || b < a)
+        throw std::runtime_error("ops.cl: the swq block's begin / end lines were not found");
+      swq_src_ = o.substr(a, b - a);
+    }
+    return swq_src_;
+  }
+  std::string swq_src_;
+  // (-DMROUTE, ARC_MOE_ROUTE_EPI: moe.cl's mroute block, moe_route1's body and its epilogue, in front of the router's
+  //  kernel, so the routing is moe_route1's own code)
+  const std::string& mroute_src() {
+    if (mroute_src_.empty()) {
+      const size_t a = moe_src_.find("// ---- mroute begin"), b = moe_src_.find("// ---- mroute end");
+      if (a == std::string::npos || b == std::string::npos || b < a)
+        throw std::runtime_error("moe.cl: the mroute block's begin / end lines were not found");
+      mroute_src_ = moe_src_.substr(a, b - a);
+    }
+    return mroute_src_;
+  }
+  std::string mroute_src_;
+  // a build that may fail, null then: the caller takes another form (a compiler error on one form, #270)
+  cl_kernel kernel_soft(const std::string& which, const std::string& defs, const char* name) {
+    struct Soft {
+      bool& f;
+      bool was;
+      ~Soft() { f = was; }
+    } soft{cl_.soft_fail, cl_.soft_fail};
+    cl_.soft_fail = true;
+    try {
+      return kernel(which, defs, name);
+    } catch (const std::exception&) {
+      return nullptr;
+    }
+  }
   cl_kernel kernel(const std::string& which, const std::string& defs, const char* name) {
     const std::string key = which + defs + "|" + name;
     auto it = kcache_.find(key);
@@ -545,6 +595,10 @@
     if (which == "mxw8" && mxw8_src_.empty()) {  // (the MoE expert tiles on 8-lane XMX, wide: ARC_MOE_XW8, expert.h)
       mxw8_src_ = read_file(opt.kernel_dir + "/moe_xw8.cl");
       if (mxw8_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/moe_xw8.cl");
+    }
+    if (which == "one" && one_src_.empty()) {  // (the experts with one scale a column and token: ARC_MOE_ONE, expert.h)
+      one_src_ = read_file(opt.kernel_dir + "/moe_one.cl");
+      if (one_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/moe_one.cl");
     }
     if (which == "x8" && x8_src_.empty()) {  // (the XMX prompt GEMM of GPUs with 8-lane sub-groups, gemm_kernel)
       x8_src_ = read_file(opt.kernel_dir + "/gemm_x8.cl");
@@ -576,6 +630,10 @@
       hcx_src_ = read_file(opt.kernel_dir + "/hc_x.cl");
       if (hcx_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/hc_x.cl");
       hcx_src_ = tile_src() + hcx_src_;
+    }
+    if (which == "f32x" && f32x_src_.empty()) {  // (the f32 products of a prompt chunk on XMX, gemm/strategies/f32.h)
+      f32x_src_ = read_file(opt.kernel_dir + "/f32_x.cl");
+      if (f32x_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/f32_x.cl");
     }
     if (which == "vitx" && vitx_src_.empty()) {  // (the encoders' f16 product on XMX, gemm/strategies/f16.h)
       vitx_src_ = read_file(opt.kernel_dir + "/vit_x.cl");
@@ -616,21 +674,18 @@
       q8x_src_ = read_file(opt.kernel_dir + "/gemm_q8x.cl");
       if (q8x_src_.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/gemm_q8x.cl");
     }
-    if (which == "hcsg" && hc_sg_src_.empty()) {
-      const std::string extra = read_file(opt.kernel_dir + "/hc_sg.cl");
-      if (extra.empty()) throw std::runtime_error("kernel file not found: " + opt.kernel_dir + "/hc_sg.cl");
-      hc_sg_src_ = ops_.for_kernel("hc_gemm_f32") + "\n" + extra;
-    }
     if (which == "gemmw8i" && gemmw8i_src_.empty())  // (the expert tile that decodes its weights, gemm.cl -DW8_INLINE)
       gemmw8i_src_ = dec_.for_kernel("decode_w8_sb") + "\n" + gemm_src_;
-    const std::string& src = which == "q8x" ? q8x_src_ : which == "hcsg" ? hc_sg_src_ : which == "gemm" ? gemm_src_ : which == "gemmw8i" ? gemmw8i_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
+    const std::string& src = which == "q8x" ? q8x_src_ : which == "gemm" ? gemm_src_ : which == "gemmw8i" ? gemmw8i_src_ : which == "decode" ? dec_.for_kernel(name) : which == "moe" ? moe_src_
                              : which == "asr" ? asr_src_ : which == "x16" ? x16_src_ : which == "h8" ? h8_src_ : which == "x8" ? x8_src_
                              : which == "gdnx" ? gdnx_src_ : which == "attnx" ? attnx_src_
                              : which == "attnfx" ? attnfx_src_ : which == "attnfxq" ? attnfxq_src_
                              : which == "attnfx16" ? attnfx16_src_ : which == "vitx" ? vitx_src_
                              : which == "inkx" ? inkx_src_ : which == "inkx8" ? inkx8_src_
                              : which == "xw" ? xw_src_ : which == "xw8" ? xw8_src_
-                             : which == "mxw8" ? mxw8_src_ : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
+                             : which == "mxw8" ? mxw8_src_ : which == "one" ? one_src_
+                             : which == "gdna" ? gdna_src_ : which == "hcx" ? hcx_src_
+                             : which == "f32x" ? f32x_src_
                              : ops_.for_kernel(name);
     // (the H8 rotation, kernels/rot.cl, in front of the kernels that use it: h8.cl's, decode.cl's h8r_decode and
     //  ops.cl's rmsnorm_h8r)
@@ -642,14 +697,21 @@
     // (the one-token GEMV with the DeltaNet conv in its epilogue, decode.cl -DGDN_CONV: ops.cl's gdn_conv_tok block in
     //  front, so the conv is gdn_conv's own code, one copy for both)
     const bool gconv = which == "decode" && defs.find("-DGDN_CONV") != std::string::npos;
+    // (-DGU_SWQ: the swq block in front, with the ops kernels' two-pass offsets, as swiglu_quant is built)
+    const bool gswq = which == "decode" && defs.find("-DGU_SWQ") != std::string::npos;
+    const bool mrt = defs.find("-DMROUTE") != std::string::npos;  // (the routing in the router's launch, moe.cl)
+    const bool q2_in = which == "ops" || which == "attnx" || (gswq && defs.find("-DQ2_AQ=") == std::string::npos);
+    const std::string q2d = q2_in ? q2_defs_ : std::string();
     // (ARC_MOE_XEMU: the expert tiles' XMX form with the DPAS emulated, gemm.cl -DTILE_EMU: the shared tile functions
     //  in front, as bench/pp_kit_moe.h builds it; its own cache key, defs holding -DTILE_EMU)
     const bool temu = (which == "gemm" || which == "gemmw8i") && defs.find("-DTILE_EMU") != std::string::npos;
     auto p = cl_.build(rot     ? rot_src_ + "\n" + src
                        : gconv ? gdn_conv_src() + "\n" + src
+                       : gswq  ? swq_src() + "\n" + src
+                       : mrt   ? mroute_src() + "\n" + src
                        : temu  ? tile_src() + src
                                : src,
-                       "-cl-std=CL3.0 -cl-mad-enable " + defs + (which == "ops" || which == "attnx" ? q2_defs_ : std::string()) +
+                       "-cl-std=CL3.0 -cl-mad-enable " + defs + q2d +
                             (cl_.sg8 ? "" : " -DNO_SG8"));
     progs_.push_back(p);
     cl_kernel k = cl_.kernel(p, name);

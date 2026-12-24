@@ -1,13 +1,4 @@
-> **This is upstream inferzero's README, kept for reference.** It describes upstream's project, hardware targets and
-> numbers, none of which this fork has re-measured. Relative links below resolve from the repository root, not from
-> `docs/`. The fork's own README is [../README.md](../README.md).
-
 # inferzero
-
-> **Fork notice.** This repository is a fork of [inferzero](https://github.com/rizagp/inferzero) by rizagp (Apache-2.0, see
-> `LICENSE` and `NOTICE`), extended with a patch set for the discrete Arc A770 (Alchemist).
-> Everything below is upstream's text and still describes upstream's project; links to its releases, issues and
-> sponsor page point to upstream. Names, data folder (`~/.inferzero`), environment variables and GGUF package keys are upstream's.
 
 **Fast local LLMs on an Intel laptop iGPU.** A from-scratch inference engine for **Intel integrated GPUs
 (Xe-LPG / Meteor Lake "Arc Graphics"; Xe2 / Xe3 such as Lunar Lake and Panther Lake's Arc B390 too)**, written in
@@ -67,7 +58,11 @@ several cards (`--gpus N`). See [Discrete GPUs](#discrete-arc-gpus-experimental)
 
 **Linux** (Ubuntu 24.04 or newer): download `inferzero-<version>-linux-x64.tar.gz` from the same release, unpack it, and
 run `./zero-launcher.sh` (a terminal menu that downloads a model and starts the headless server). It needs Intel's GPU
-runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). A `Dockerfile`, a `compose.yaml` (run
+runtime and nothing else (bash, curl): [docs/install.md](docs/install.md#linux). An A-series card or a Meteor Lake /
+Arrow Lake iGPU should run on Linux's `xe` kernel driver, not the older `i915` it starts on by default: generation is
+much slower on `i915` (an A770 29-33 against 55 tok/s, an Arrow Lake iGPU 4.7 against 16.3 on our test machine, with
+a newer kernel and runtime in the same step); the same page says how to check and switch.
+A `Dockerfile`, a `compose.yaml` (run
 on Unraid with an Arc B580 and with Arc Pro B50s) and a Kubernetes file (not tested yet) are in [docker/](docker).
 
 On Windows:
@@ -80,7 +75,10 @@ On Windows:
 3. Pick a model (the one that suits the laptop's RAM is ticked) and "Download and start": the web UI opens at
    `http://127.0.0.1:8090/`.
 
-No compiler and no Python needed. From the sources: install Visual Studio Build Tools (C++), then `.\setup.cmd`
+No compiler and no Python needed. The testers' tools, `bench/`, `tests/` and the sources come in a second download
+of the same release, the kit (`inferzero-<version>-kit-win64.zip`, `-kit-linux-x64.tar.gz`), unpacked over the
+package's folder: only needed to measure a card for us or to build. From the sources: install Visual Studio Build
+Tools (C++), then `.\setup.cmd`
 builds everything, downloads the models you pick and connects the [Pi](https://pi.dev) coding agent
 ([docs/install.md](docs/install.md)). Day-to-day use, the web UI, Pi and the server's options:
 **[USAGE.md](USAGE.md)**.
@@ -168,6 +166,7 @@ Precise mode (the default) / fast mode (`--fast`). Generation after a 512-token 
 | Arc B390 (Core Ultra X7 358H), Windows, UD-IQ3_XXS | 462-470 / – | 21.4 / – | 2026.12.05.02 |
 | Arc B390, Windows, UD-IQ4_XS | 616 / – | – | 2026.12.16.02's defaults |
 | Arc 140V (Core Ultra 7 258V), Windows, UD-IQ4_XS | 277-283 / 559-583 | 21.7-23.4 / 24.9-26.1 | 2026.12.09.08 |
+| Arc 140V, Windows, UD-IQ4_XS | 333.6 / – | – | 2026.12.20.02's default (#128) |
 | Arc 140T (Core Ultra 9 285H), Linux, UD-Q4_K_XL | 291-296 / 562-567 | 16.3-16.7 / 18.4 | 2026.12.09.08 / 12-11 |
 | Core Ultra 5 125H, Windows, UD-IQ4_XS | 228-291 / 508-518 | 16.8-17.7 / 16.9-19.4 | 2026.12.13.02 |
 
@@ -216,10 +215,10 @@ How each number was measured, and every change with its before and after: **[doc
 | Family | Models | Input | Drafts tokens with |
 |---|---|---|---|
 | Qwen3.5 / 3.6 / 3.8 | 0.8B-27B dense, 35B-A3B MoE, Flash Next (512 experts) | text, images (`mmproj`) | MTP block, DFlash2 |
-| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default, `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
+| Qwen4 (experimental) | 35B-A3B MoE (unsloth's UD-IQ4_XS), on Flash Next's path: precise mode by default (an int8 KV cache since 2026-12-22; `--precise-f16` the f16 one), `--fast` opt-in | text, images (`mmproj-BF16`) | MTP block, DFlash2 on request |
 | DeepSeek-V4.1 | Flash (384 experts: ISTA's GSQ-RCO IQ2_XS, Unsloth's UD-Q8_K_XL), one GPU or several | text | |
 | Gemma 4 | E4B, 12B, 26B-A4B MoE, 31B (Google's QAT Q4_0) | text, images, audio | Gemma 4 assistant drafters |
-| Inkling 2 | Mini (26B looped MoE, 128 experts; every quant type, NVFP4 UD files included) | text | DSpark drafter (both file layouts) |
+| Inkling 2 | Mini (26B looped MoE, 128 experts; every quant type, NVFP4 UD files included) | text, images (`mmproj`, one GPU) | DSpark drafter (both file layouts) |
 | OCR | Xiaomi-OCR-0 | images, PDFs | |
 | Speech to text | Qwen3-ASR, Whisper large-v3 | audio, video | |
 
@@ -250,7 +249,8 @@ One model can be split over several GPUs (`runz` / `serverz --gpus N`):
 - by layers (`--split layer`): each GPU holds a range of layers, for slow links or cards of different kinds.
 
 A GPU that hangs makes the request fail and `/health` answer 503 with `"status": "error"`; the server itself stays
-up. A model that cannot be split (Gemma 4) loads on one GPU; Inkling 2 splits both ways.
+up, and new chat requests get a 503 at once, before anything streams (2026.12.20.02, #242). Gemma 4 splits
+by layers only (with the tensor split it loads on one GPU); Inkling 2 splits both ways.
 Images and MTP drafting work on a split model; DFlash2 drafting is off there.
 
 How to measure on such a card, and every switch: [docs/xe2-tuning.md](docs/xe2-tuning.md). The split model and

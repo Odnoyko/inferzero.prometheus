@@ -196,6 +196,16 @@ Unit "Inkling 2's DSpark drafter: found next to the model, passed by zero-server
 Unit "The list of ARC_* switches the programs read is current (src/arc_switches.h)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_list.ps1") "is current"
 Unit "Every kernel has a route in docs/routes.md (the migration leaves none behind)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_route_table.ps1") " 0 problem\(s\)"
 Unit "Every switch has a kind and a fate in scripts/switches.tsv (the registry's first step)" (Get-Command powershell).Source @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_switch_registry.ps1") "is current"
+if (Test-Path .\bin\serverz.exe) {
+  $o = Run-Exe .\bin\serverz.exe @("--faster-precise", "--precise-f16", "--help")
+  Check "serverz accepts --faster-precise and --precise-f16, --help lists --precise-f16" ($script:exitCode -eq 0 -and
+      $o -match '--precise-f16')
+}
+if (Test-Path .\bin\runz.exe) {
+  $o = Run-Exe .\bin\runz.exe @("--help")
+  Check "runz --help lists --precise-f16 and --faster-precise" ($script:exitCode -eq 0 -and
+      $o -match '--precise-f16' -and $o -match '--faster-precise')
+}
 # (g++ in WSL refuses what MSVC lets through, e.g. narrowing in gemm::KindEntry's positional rows)
 Unit "The programs parse under g++ (WSL)" (Get-Command powershell).Source @(
   "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests\test_gxx_syntax.ps1") "test_gxx_syntax: all passed" `
@@ -212,6 +222,9 @@ if (Have $Model4B) {
 }
 Unit "web tools (HTML to text, result parsing, address filter)" .\bin\test_web_tools.exe @() "test_web_tools: all passed"
 Unit "web download (names, limits, the file store)" .\bin\test_web_download.exe @() "test_web_download: all passed"
+if (Test-Path .\bin\test_live_chats.exe) {
+  Unit "one chat on several devices" .\bin\test_live_chats.exe @() "test_live_chats: all passed"
+}
 if (Test-Path .\bin\test_chat_store.exe) { Unit "chat folders and the terminal tool" .\bin\test_chat_store.exe @() "test_chat_store: all passed" }
 if (Test-Path .\bin\test_doc_read.exe) { Unit "reading DOCX / PDF, outline, search" .\bin\test_doc_read.exe @() "test_doc_read: all passed" }
 if (Test-Path .\bin\test_office.exe) { Unit "Excel XLSX read and written, PowerPoint, CSV" .\bin\test_office.exe @() "test_office: all passed" }
@@ -225,6 +238,7 @@ Unit "the data folder under a name outside the code page (#131)" .\bin\test_app_
 Unit "serverz's kernel and web UI folders: the program's own first" .\bin\test_find_dir.exe @() "ALL OK"
 Unit "the RAM tier's room and its runtime guard (PR #100's numbers)" .\bin\test_xram_plan.exe @() "ALL OK"
 Unit "the tensor split's rules by block kind (zero/mgpu/tp_rules.h)" .\bin\test_tp_rules.exe @() "ALL OK"
+Unit "where a layer split may cut Gemma 4 (zero/mgpu/pp_cut.h)" .\bin\test_pp_cut.exe @() "ALL OK"
 Unit "the hang marker's probe decision (#114: Linux discrete cards only)" .\bin\test_hang_probe.exe @() "ALL OK"
 Unit "a split's GPU order from the host links: ranking and cache (#113)" .\bin\test_gpu_order.exe @() "ALL OK"
 Unit "an iGPU's share: the total and available RAM caps (#127)" .\bin\test_igpu_share.exe @() "ALL OK"
@@ -237,7 +251,9 @@ Unit "when a remembered --ctx auto row is used again" .\bin\test_ctx_row.exe @()
 Unit "the expert types decode + GEMM takes, two-pass models unchanged (#122)" .\bin\test_expert_types.exe @() "ALL OK"
 Unit "the shared GEMM layer's GPU kinds by device ID (DG1, the 140T, Lunar Lake)" .\bin\test_gemm_kind.exe @() "ALL OK"
 Unit "the shared GEMM layer's per-kind defaults against the trait rules they replaced" .\bin\test_gemm_params.exe @() "ALL OK"
+Unit "the accuracy classes: only a test switch gives a two-pass model one pass" .\bin\test_accuracy.exe @() "ALL OK"
 Unit "the attention plan against the rules it replaced, and ARC_ATTN_PLAN's keys against their aliases" .\bin\test_attn_plan.exe @() "ALL OK"
+Unit "the float attention's plan against Gemma 4's and Qwen3's own choices" .\bin\test_float_attn.exe @() "ALL OK"
 Unit "the MoE layer's plan per kind, and ARC_MOE_PLAN's keys against their alias (ARC_MOE_DN_QIN)" .\bin\test_moe_plan.exe @() "ALL OK"
 if (Test-Path .\bin\test_json.exe) { Unit "JSON parser and schema checks (numbers, escapes, repeated keys, string bounds, patterns)" .\bin\test_json.exe @() "test_json: all passed" }
 if (Test-Path .\bin\test_cpu_kquants.exe) { Unit "CPU experts' K-quant dot products (ARC_XCPU) against dequant_row" .\bin\test_cpu_kquants.exe @() "test_cpu_kquants: all passed" }
@@ -245,6 +261,9 @@ if (Test-Path .\bin\test_sampler.exe) { Unit "sampler" .\bin\test_sampler.exe @(
 if (Test-Path .\bin\test_logits_scan.exe) { Unit "logits rows in AVX2" .\bin\test_logits_scan.exe @() "ALL OK" }
 if (Test-Path .\bin\test_mtp_generation.exe) {
   Unit "runz's MTP generation loop" .\bin\test_mtp_generation.exe @() "test_mtp_generation: all passed"
+}
+if (Test-Path .\bin\test_mtp_vocab_tier.exe) {
+  Unit "MTP vocab tier fallback" .\bin\test_mtp_vocab_tier.exe @() "test_mtp_vocab_tier: all passed"
 }
 Unit "tool call streaming" .\bin\tool_stream_test.exe @("3000") "ALL OK"
 # (it needs a model's vocabulary: the 4B's, 40 steps a call, ~4 min on the laptop; 400, the PR's full run, ~30 min)
@@ -348,6 +367,15 @@ foreach ($eng in $engines) {
     $o = Run-Exe $run @($Model4B, "--tokens", $ids, "--n", "9", "--mtp", "--slots-check")
     Check "$tag slots: interleaved / batched bit-identical, misuse refused" ($o -match "slots check: passed") ([regex]::Match($o, "slots check: \w+").Value)
     Check "$tag slots: memory of a slot counted" ($o -match "slot bytes: \d+ real, \d+ counted: OK") ([regex]::Match($o, "slot bytes: [^,]*, [^:]*: \w+").Value)
+    # (the same on a tensor split, two shards on this GPU: each batched pass must run on every shard, else GPU 0 waits
+    #  for a sum that never comes)
+    $env:ARC_TP_SIM = "1"
+    try { $o = Run-Exe $run @($Model4B, "--tokens", $ids, "--n", "9", "--mtp", "--gpus", "2", "--slots-check") }
+    finally { Remove-Item Env:ARC_TP_SIM -ErrorAction SilentlyContinue }
+    Check "$tag slots on a tensor split: batched bit-identical" ($o -match "slots check: passed") `
+      ([regex]::Match($o, "slots check: \w+").Value)
+    Check "$tag slots on a tensor split: memory of a slot counted" `
+      ($o -match "slot bytes: \d+ real, \d+ counted: OK") ([regex]::Match($o, "slot bytes: [^,]*, [^:]*: \w+").Value)
     $o = Run-Exe $run @($Model4B, "--tokens", $ids, "--n", "9", "--mtp", "--attn-f32", "--slots-check")
     Check "$tag slots with --attn-f32 (f16 K/V rows; interleaved only, no batched pass)" ($o -match "slots check: passed" -and $o -match "slot bytes: \d+ real, \d+ counted: OK") ([regex]::Match($o, "slot bytes: [^,]*, [^:]*: \w+").Value)
   }
@@ -674,6 +702,34 @@ foreach ($eng in $engines) {
     $r = Raw-Http $Port ("POST /v1/chat/completions HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: {0}`r`n`r`n{1}" -f [System.Text.Encoding]::UTF8.GetByteCount($body), $body)
     Check "$tag JSON nested 100,000 deep -> 400" ((Status-Line $r) -match "^HTTP/1\.[01] 400") (Status-Line $r)
     Check "$tag /health after the nested JSON" (Health $Port)
+
+    # ARC_KV8_PRECISE, ARC_FN_PRECISE's alias since 2026-12-22: only the precise mode (Qwen4, Flash Next) keeps its
+    # saved states apart (-kv8); another model (this one) keeps its folder and the conversation saved above with it set
+    if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue; $srv.WaitForExit() }
+    $oldKv8 = $env:ARC_KV8_PRECISE
+    $srv2 = $null
+    try {
+      $env:ARC_KV8_PRECISE = "1"
+      $srv2 = Start-Process -FilePath $exe -ArgumentList $serverArgs -PassThru -WindowStyle Hidden
+      $up2 = $false
+      for ($i = 0; $i -lt $ServerWait -and -not $srv2.HasExited; $i++) {
+        Start-Sleep -Milliseconds 1000
+        if (Health $Port) { $up2 = $true; break }
+      }
+      Check "$tag ARC_KV8_PRECISE server /health" $up2
+      if ($up2) {
+        $state2 = Invoke-RestMethod $sessionsUrl
+        Check "$tag ARC_KV8_PRECISE leaves another model's saved states (Qwen4 only: -kv8)" (
+            $state2.conversations -eq $state.conversations -and $state2.dir -eq $state.dir)
+      }
+    } finally {
+      if ($null -eq $oldKv8) { Remove-Item Env:ARC_KV8_PRECISE -ErrorAction SilentlyContinue }
+      else { $env:ARC_KV8_PRECISE = $oldKv8 }
+      if ($srv2 -and -not $srv2.HasExited) {
+        Stop-Process -Id $srv2.Id -Force -ErrorAction SilentlyContinue
+        $srv2.WaitForExit()
+      }
+    }
   } finally {
     if (-not $srv.HasExited) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue; $srv.WaitForExit() }
     if (Test-Path -LiteralPath $sessionDir) { Remove-Item -LiteralPath $sessionDir -Recurse -Force }

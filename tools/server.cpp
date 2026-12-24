@@ -64,6 +64,7 @@
 #include "../src/server_log.h"  // (the log file by default, logs/server.log)
 static const char* qwen4_note();  // (server_catalog.h: Qwen4-35B-A3B's note in the model lists)
 static const char* ds41_note();   // (DeepSeek-V4.1's)
+static const char* glimmer_note();  // (Muse Glimmer's)
 #include <atomic>
 #include <condition_variable>
 #include <chrono>
@@ -470,6 +471,7 @@ class Server {
       set_modalities(m, has_vision(), has_audio());
       if (eng_.hp.qwen4) m.set("note", qwen4_note());  // (as --list-models says it)
       if (ds41_) m.set("note", ds41_note());
+      if (glim_) m.set("note", glimmer_note());
       Json d = Json::array();
       d.push(m);
       Json r = Json::object();
@@ -511,16 +513,22 @@ class Server {
       if (!whisper_props_.is_null()) r.set("whisper", whisper_props_);
       r.set("speech_reserve_bytes", (double)speech_reserve_);
       r.set("gpus", gpus_);
-      r.set("mtp", eng_.has_mtp);
+      r.set("mtp", eng_.has_mtp);  // (any drafter, as before; drafter says which)
+      r.set("drafter", !eng_.has_mtp ? "none" : eng_.dfl_ ? "dflash2" : eng_.dsp_on() ? "dspark" : "mtp");
       r.set("mtp_drafts", eng_.opt.mtp_drafts);
       {  // (the web UI's controls follow the model: its thinking switch, Qwen3.8's effort levels, the GGUF's sampling)
         const std::string& tpl = eng_.gguf().get_str("tokenizer.chat_template");
-        r.set("thinking", tpl.empty() || tpl.find("enable_thinking") != std::string::npos);
+        // (Muse Glimmer: its template has no enable_thinking but a reasoning strength, and its renderer
+        //  (src/chat_glimmer.h) a switch of its own: shown with its four levels. Without it the web UI hid the row and
+        //  sent every message with thinking off, so Glimmer never reasoned there (casteng, #239))
+        r.set("thinking", glim_ || tpl.empty() || tpl.find("enable_thinking") != std::string::npos);
         Json eff = Json::array();
         if (q38_)
           for (const char* e : {"low", "medium", "xhigh"}) eff.push(e);
         if (q4_)
           for (const char* e : {"low", "high", "xhigh"}) eff.push(e);
+        if (glim_)
+          for (const char* e : {"low", "medium", "high", "xhigh"}) eff.push(e);
         r.set("reasoning_effort", eff);
         Json smp = Json::object();
         smp.set("temperature", (double)defaults_.temperature);
@@ -581,6 +589,25 @@ class Server {
   bool q38_ = false, gemma_ = false, ink_ = false;  // (ink_: Inkling 2, src/chat_inkling.h)
   bool ds41_ = false;  // (DeepSeek-V4.1, src/chat_deepseek.h)
   bool glim_ = false;  // (Muse Glimmer, src/chat_glimmer.h)
+  // The reasoning's presence penalty when a request sends none, by model family (one table, 2026-12-22); the answer
+  // and its tool calls keep the request's value (0 by default). -1: the request's value in the reasoning too.
+  // - Qwen's recommendation for thinking, against endless reasoning: the 35B once circled "Let's run." for 7,000
+  //   tokens without closing </think>. Inkling 2 as well: asked for three names from a 30.5K-token document at
+  //   temperature 0.7, its reasoning circled them to 2,500 tokens 3 of 4 times without it on an A770, with it 0 of 4
+  //   there and 1 of 4 on a Pro B60 (#210; llama.cpp's CPU path circles too: the model's, not the engine's).
+  // - Muse Glimmer 0 (the user, 2026-12-22): its drafts are the model's own top tokens, which the penalty turns down.
+  //   DFlash2 on the laptop, greedy, 256 tokens: 151 of 226 drafts accepted (67 %) with 1.5, 169 of 208 (81 %)
+  //   without, 6.6 -> 8.35 tok/s (#122).
+  // - Gemma 4 and DeepSeek-V4.1: none (nothing measured there that asks for it).
+  struct ThinkPenalty { const char* family; float pp; };
+  static constexpr ThinkPenalty kThinkPenalty[] = {
+      {"gemma", -1.0f}, {"deepseek-v4.1", -1.0f}, {"muse-glimmer", 0.0f}, {"other", 1.5f}};
+  const char* family() const { return gemma_ ? "gemma" : ds41_ ? "deepseek-v4.1" : glim_ ? "muse-glimmer" : "other"; }
+  float think_penalty_default() const {
+    for (const ThinkPenalty& t : kThinkPenalty)
+      if (std::string(t.family) == family()) return t.pp;
+    return 1.5f;
+  }
   int user_tok_ = -1;  // (Inkling 2, DeepSeek-V4.1: the token that opens a user message)
   bool rings_ = false;  // (ring caches, no recurrent state: a prefix is reused by rewind(), not snapshots)
 
@@ -741,6 +768,26 @@ class Server {
         if (P[i] == im_start_ && !(i + 1 < P.size() && tok_.piece(P[i + 1]) == "system")) return i;
     return 0;
   }
+  // Muse Glimmer: a chat that goes on takes the date of the held or saved conversation it goes on from, the one that
+  // shares the most with it (glimmer::shared_but_date); a new chat keeps today's, and so does a request that names its
+  // own date. Under the lock, before the slot is chosen
+  void keep_date(std::vector<int>& P, const Json& body, size_t sys_known) const {
+    if (!glim_ || body["__raw_prompt"].is_string() || body["chat_template_kwargs"]["current_date"].is_string()) return;
+    bool goes_on = false;
+    for (const Json& m : body["messages"].items()) goes_on = goes_on || m["role"].str() == "assistant";
+    if (!goes_on) return;
+    size_t best = system_end(P, sys_known) + 8, head = 0;
+    const std::vector<int>* from = nullptr;
+    auto look = [&](const std::vector<int>& c) {
+      size_t h = 0;
+      const size_t n = glimmer::shared_but_date(P, c, [&](int t) { return tok_.piece(t); }, h);
+      if (n > best) best = n, head = h, from = &c;
+    };
+    for (int k = 0; k < (int)slots_.size(); ++k) look(k == cur_slot_ ? cached_ : slots_[k].cached);
+    if (slots_.empty()) look(cached_);
+    for (const SavedConv& s : saved_) look(s.tokens);
+    if (from) std::copy(from->begin(), from->begin() + head, P.begin());
+  }
   // A free slot for the request (waits while every slot is in use): the one whose conversation it continues (shares
   // more than the system prompt), else an empty one, else the one used longest ago (its conversation goes to the
   // session cache when the request does not continue it).
@@ -787,6 +834,8 @@ class Server {
   // own step: that one runs both in one engine pass (Engine::forward_batch / verify_batch: every slot drafts in its
   // own state, one pass verifies all rows) and hands back the rows; each request then samples and settles its drafts
   // as before. The weights are read once for both: 27B two slots 1.45x (drafts) / 1.8x (none) the tokens per second.
+  // (The 1.45x was two DFlash2 slots in one 16-row pass; since 2026-12-21 a drafted pass holds at most 8 rows,
+  //  batch_verify_rows, so they verify in turn and each equals its answer alone)
   struct GenStep {
     int slot = 0, tok = 0, max_drafts = 0;  // max_drafts 0: one token without drafts
     bool done = false, alone = false;       // done: run by another request; alone: run it yourself
@@ -889,7 +938,7 @@ class Server {
     std::vector<int> sl;
     for (GenStep* g : st) sl.push_back(g->slot);
     if (st[0]->max_drafts > 0) {
-      const int nd = eng_.batch_rows() / (int)st.size() - 1;  // (the rows of every slot within one pass)
+      const int nd = eng_.batch_verify_rows() / (int)st.size() - 1;  // (the rows of every slot within one pass)
       std::vector<std::vector<int>> rows;
       for (GenStep* g : st) {
         eng_.bind(g->slot);
@@ -916,7 +965,8 @@ class Server {
   void gen_step(std::unique_lock<std::mutex>& lk, GenStep& me, int slot) {
     bool can = slots_.size() > 1;
     static const bool off = getenv("ARC_NO_BATCH") && atoi(getenv("ARC_NO_BATCH")) != 0;  // (A/B: turns only)
-    can = can && !off && (me.max_drafts == 0 ? eng_.batch_ok() : eng_.batch_verify_ok() && eng_.batch_rows() >= 4);
+    can = can && !off &&
+          (me.max_drafts == 0 ? eng_.batch_ok() : eng_.batch_verify_ok() && eng_.batch_verify_rows() >= 4);
     if (!can && !gen_wait_.empty()) {
       // (this step cannot lead a pass, e.g. Gemma's MTP drafts with --slots: the waiting steps run alone now, else
       //  a step without drafts waited for the other request's whole answer)
@@ -928,10 +978,19 @@ class Server {
       if (!can) break;
       if (!gen_wait_.empty()) {  // lead: this step and the waiting ones of the same kind that fit one pass
         std::vector<GenStep*> st{&me};
-        const size_t most = me.max_drafts > 0 ? (size_t)eng_.batch_rows() / 2 : (size_t)eng_.batch_rows();
+        // (drafted steps: only slots whose token and drafts all fit batch_verify_rows() together, each keeping its own
+        //  drafts; the others run alone. Two DFlash2 slots (1 + 7 rows each) verify in turn since 2026-12-21, MTP
+        //  slots of 1 + 3 still two to a pass)
+        const size_t most = me.max_drafts > 0 ? (size_t)eng_.batch_verify_rows() / 2 : (size_t)eng_.batch_rows();
+        int vrows = 1 + me.max_drafts;
         for (GenStep* g : gen_wait_) {
-          if ((g->max_drafts > 0) == (me.max_drafts > 0) && st.size() < most) st.push_back(g);
-          else g->alone = true;
+          const bool fits = me.max_drafts == 0 || vrows + 1 + g->max_drafts <= eng_.batch_verify_rows();
+          if ((g->max_drafts > 0) == (me.max_drafts > 0) && st.size() < most && fits) {
+            st.push_back(g);
+            if (me.max_drafts > 0) vrows += 1 + g->max_drafts;
+          } else {
+            g->alone = true;
+          }
         }
         gen_wait_.clear();
         run_steps(st);
@@ -1000,6 +1059,14 @@ class Server {
   }
 
   static constexpr int kSnaps = 3;  // recurrent-state snapshot slots (see prepare_prefix)
+  // (prepare_prefix, a point the engine could not go back to: dropped, then the best of those left; a call drops one)
+  size_t prepare_without(int best, int bp, const std::vector<int>& P) {
+    LOG_WRN("inferzero: the kept state at token %d could not be used: an earlier one is taken\n", bp);
+    if (best < kSnaps) eng_.drop_snapshot(best);
+    else if (best == kSnaps) eng_.drop_host_snapshot();
+    else eng_.ckpt_drop_after(bp - 1);
+    return prepare_prefix(P);
+  }
   // Brings the engine to the state after `P[0..start)` reusing cached work; returns start.
   size_t prepare_prefix(const std::vector<int>& P) {
     if (P.empty()) return 0;  // (chat() refuses empty prompts; P.size() - 1 below would wrap)
@@ -1040,6 +1107,7 @@ class Server {
         cached_.resize(bp);
         return bp;
       }
+      if (best >= 0) return prepare_without(best, bp, P);
       eng_.reset();
       for (int s = 0; s < kSnaps; ++s) eng_.drop_snapshot(s);
       cached_.clear();
@@ -1061,7 +1129,7 @@ class Server {
     eng_.ckpt_drop_after((int)L);
     const int nc = eng_.ckpt_count();
     if (nc > 0 && eng_.ckpt_pos(nc - 1) > bp) { best = kSnaps + 1; bp = eng_.ckpt_pos(nc - 1); }
-    // (a restore the engine refuses: the conversation from the start, not the new tokens on the old position)
+    // (a restore the engine refuses: from the next point before it, not the new tokens on the old position)
     if (best >= 0 && (best > kSnaps    ? eng_.ckpt_restore(nc - 1)
                       : best == kSnaps ? eng_.restore_host()
                                        : eng_.restore(best))) {
@@ -1070,6 +1138,7 @@ class Server {
       cached_.resize(bp);
       return bp;
     }
+    if (best >= 0) return prepare_without(best, bp, P);
     eng_.reset();
     for (int s = 0; s < kSnaps; ++s) eng_.drop_snapshot(s);
     cached_.clear();
@@ -1112,12 +1181,40 @@ class Server {
     while (n < a.size() && n < b.size() && a[n] == b[n]) ++n;
     return n;
   }
+  // The log's line on why a long prompt is processed again although it was held (Andr010-lang, #239, 2026-12-24: a 200K
+  // conversation read again, now and then after every tool call, and nothing in the log said why). held: the slot's
+  // tokens when the request came; start: the tokens reused. Positions only, no text.
+  std::vector<int> displaced_;  // (the last long conversation another request took the place of: its tokens)
+  void say_reread(const std::string& id, const std::vector<int>& P, const std::vector<int>& held, size_t start,
+                  size_t sys) {
+    constexpr size_t kLong = 4096;  // (fewer tokens read again: not worth a line)
+    const size_t same = common_prefix(P, held), lost = common_prefix(P, displaced_);
+    // (the same turns behind another system prompt: a date in it, a changed tool list)
+    auto same_turns = [&] {
+      const size_t h = system_end(held), n = 32;
+      return same < sys && h > 0 && P.size() >= sys + n && held.size() >= h + n &&
+             std::equal(P.begin() + sys, P.begin() + sys + n, held.begin() + h);
+    };
+    if (same > sys + 8 && same >= start + kLong) {
+      LOG_WRN("[%s] %zu tokens are read again: the prompt is the same as the held conversation (%zu tokens) up to "
+              "token %zu, but the last point to go on from before it is token %zu\n",
+              id.c_str(), same - start, held.size(), same, start);
+    } else if (lost > sys + 8 && lost >= start + kLong) {
+      LOG_WRN("[%s] %zu tokens are read again: another request took this conversation's place in between%s\n",
+              id.c_str(), lost - start,
+              slots_.size() < 2 ? " (one is held at a time; --slots 2 holds two, for more GPU memory)" : "");
+    } else if (P.size() >= start + kLong && same_turns()) {
+      LOG_WRN("[%s] %zu tokens are read again: the system prompt or the tool list changed at token %zu\n", id.c_str(),
+              P.size() - start, same);
+    }
+    if (lost > sys + 8) displaced_.clear();
+    if (held.size() >= kLong && same <= sys + 8) displaced_ = held;
+  }
   // how much of P a state could keep: the largest resume point within the common prefix
   int usable(const std::vector<int>& P, const std::vector<int>& tokens, const std::vector<int>& resume, int floor) const {
     const int L = (int)std::min(common_prefix(P, tokens), P.size() - 1);
-    // (the shared attention's rings, Muse Glimmer: below the floor, the host snapshot, resume[0], carries its window)
-    if (rings_)
-      return L >= floor ? L : eng_.att_rings() && !resume.empty() && resume[0] >= 0 && resume[0] <= L ? resume[0] : 0;
+    // (the shared attention's rings, Muse Glimmer: below the floor, the snapshots, each with its window's copy)
+    if (rings_ && (L >= floor || !eng_.att_rings())) return L >= floor ? L : 0;
     int u = 0;
     for (int r : resume)
       if (r <= L) u = std::max(u, r);
@@ -1126,7 +1223,7 @@ class Server {
   std::vector<int> current_resume() const {
     // (the shared attention's rings: a host snapshot is saved only with its window's copy, Engine::hsnap_saved)
     std::vector<int> r = {eng_.hsnap_saved(true) ? eng_.host_snapshot_pos() : -1};
-    for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_pos(s));
+    for (int s = 0; s < kSnaps; ++s) r.push_back(eng_.snapshot_usable(s) ? eng_.snapshot_pos(s) : -1);
     if ((int)cached_.size() == eng_.pos) r.push_back(eng_.pos);
     return r;
   }
@@ -1149,6 +1246,7 @@ class Server {
 #include "server_whisper.h"  // (the speech service: Whisper, Qwen3-ASR, the transcript library)
 #include "server_speech.h"  // (starting it, Gemma 4 E4B for transcripts, /v1/audio/*)
 
+#include "server_live_chats.h"  // (the web UI's chats on several devices)
 #include "server_file_tools.h"  // (the model's file tools, /v1/tools/*, and the files API)
 #include "server_mcp.h"         // (MCP servers' tools for the model, /v1/mcp)
 
@@ -1201,6 +1299,8 @@ static int server_main(int argc, char** argv) {
   int port = 8090;  // (the port zero-server, both launchers and Docker use; 8080 before 2026-11-19, launcher review)
   bool help_all = false;  // (--help all: every option; --help alone: the short page)
   bool swap = true, help = false, web_tools = true, terminal = true, precise = false, fast = false;
+  bool faster_precise = false;  // (--faster-precise: precise mode with the int8 KV cache, Qwen4's default)
+  bool precise_f16 = false;     // (--precise-f16: precise mode with the f16 KV cache, ARC_FN_PRECISE=1)
   bool trust_proxy = false;  // (--trust-local-proxy, #109: tools/server_remote.h trusted_proxy)
   // (--no-webui / INFERZERO_NO_WEBUI=1: API only, src/http.h api_only; for use behind a reverse proxy)
   bool no_webui = getenv("INFERZERO_NO_WEBUI") && atoi(getenv("INFERZERO_NO_WEBUI")) != 0;
@@ -1235,7 +1335,10 @@ static int server_main(int argc, char** argv) {
       {"--expert-cache-gb", "GiB, e.g. 6"}, {"--expert-cache-pct", "a percentage, e.g. 40"}, {"--expert-ram-gb", "GiB, e.g. 200"}, {"--driver-reserve-gb", "GiB, 0 to 8, e.g. 0.5"},{"--no-stream", ""},
       {"--pack", "a MoE .gguf file (its -00001-of- part when split)"}, {"--alias", "a model id"},
       {"--webui", "a folder with index.html"}, {"--budget", "GiB"}, {"--fit", "auto, speed, context or weights"},{"--attn-f32", ""}, {"--act256", ""}, {"--precise", ""}, {"--fast", ""}, {"--npu", "on, off or force"},
-      {"--mtp", ""}, {"--mtp-model", "an MTP head .gguf"}, {"--dflash", "a DFlash2 drafter folder (with model.safetensors)"}, {"--dspark", "a DSpark drafter .gguf"}, {"--no-dflash", ""},
+      {"--faster-precise", ""}, {"--precise-f16", ""},
+      {"--mtp", ""}, {"--mtp-model", "an MTP head .gguf"},
+      {"--dflash", "a DFlash2 drafter folder (with model.safetensors) or .gguf file"},
+      {"--dspark", "a DSpark drafter .gguf"}, {"--no-dflash", ""},
       {"--draft", "auto, mtp or dflash"}, {"--mmproj", "an mmproj .gguf file"}, {"--no-mmproj", ""},
       {"--image-min-tokens", "a number of tokens"}, {"--image-max-tokens", "a number of tokens"},
       {"--mtp-drafts", "a number, e.g. 3"}, {"--mtp-min-p", "a probability, e.g. 0.5"}, {"--copy-draft", ""}, {"--think-budget", "a number of tokens"}, {"--preserve-thinking", ""},
@@ -1353,6 +1456,8 @@ static int server_main(int argc, char** argv) {
     else if (a == "--act256") so.eo.act32_all = false;
     else if (a == "--precise") precise = true;
     else if (a == "--fast") fast = true;  // (Flash Next's fast mode, ARC_FN_PRECISE=0)
+    else if (a == "--faster-precise") faster_precise = true;  // (ARC_FN_PRECISE=2)
+    else if (a == "--precise-f16") precise_f16 = true;  // (ARC_FN_PRECISE=1)
     else if (a == "--npu") {  // (kept by every model switch: so.eo)
       std::string v = next();
       for (char& c : v) c = (char)tolower((unsigned char)c);
@@ -1461,15 +1566,19 @@ static int server_main(int argc, char** argv) {
   ClRt::use_sysman() = sysman_vram::enabled();
 #endif
   if (!help) {
-    // (--fast: Flash Next's fast mode, as ARC_FN_PRECISE=0, read by the engine when it first loads such a model; for
-    //  the whole process, so a model switch keeps it. Precise mode is the default since 2026-11-22: --precise, as
-    //  ARC_FN_PRECISE=1, asks for it by name and wins over --fast)
-    if (precise) {
+    // (--fast: Qwen4 / Flash Next's fast mode, as ARC_FN_PRECISE=0, read by the engine when it first loads such a
+    //  model; for the whole process, so a model switch keeps it. Precise mode is the default since 2026-11-22:
+    //  --precise, ARC_FN_PRECISE=on (Qwen4's int8 KV cache, Flash Next's f16 one), and --faster-precise,
+    //  ARC_FN_PRECISE=2 (the int8 one on both), ask for it by name and win over --fast; --precise-f16,
+    //  ARC_FN_PRECISE=1 (the f16 one on both), wins over all)
+    if (precise_f16) {
       plat::set_env("ARC_FN_PRECISE", "1");
+    } else if (precise || faster_precise) {
+      plat::set_env("ARC_FN_PRECISE", faster_precise ? "2" : "on");
     } else if (fast) {
       plat::set_env("ARC_FN_PRECISE", "0");
-      zlog::eprintf("fast mode: on (Qwen3.8 Flash Next: one int8 pass, about 1.7x the prompt speed, KL up to ~0.05 on "
-                    "markdown and code)\n");
+      zlog::eprintf("fast mode: on (Qwen4 / Qwen3.8 Flash Next: one int8 pass, about 1.7x the prompt speed, KL up to "
+                    "~0.05 on markdown and code)\n");
     }
     if (port < 1 || port > 65535) throw std::runtime_error("--port: expected 1..65535 (got " + std::to_string(port) + ")");
     if (host.empty()) throw std::runtime_error("--host: an address or name is required");
@@ -1515,7 +1624,11 @@ static int server_main(int argc, char** argv) {
     if (!model.empty() && model != "none") check("-m", model, false, ".gguf");
     if (model == "none" && !swap) throw std::runtime_error("-m none: a chat model loads later on request, which --no-swap turns off");
     if (!so.mmproj.empty() && so.mmproj != "-") check("--mmproj", so.mmproj, false, ".gguf");
-    if (!so.eo.dflash.empty()) check("--dflash", so.eo.dflash, true, "model.safetensors");
+    // (a DFlash2 drafter: a safetensors folder or a GGUF file, zero/engine_drafters.h)
+    if (!so.eo.dflash.empty()) {
+      const bool gguf = lower_ascii(fs::path(so.eo.dflash).extension().string()) == ".gguf";
+      check("--dflash", so.eo.dflash, !gguf, gguf ? ".gguf" : "model.safetensors");
+    }
     if (!so.eo.dspark.empty()) check("--dspark", so.eo.dspark, false, ".gguf");
     if (!so.webui.empty()) check("--webui", so.webui, true, "index.html");
     if (!word(whisper_opt)) check("--whisper", whisper_opt, true, "model.bin");
@@ -1535,7 +1648,8 @@ static int server_main(int argc, char** argv) {
             "  --mtp                 faster answers with the model's own drafts, the same text\n"
             "  --gpus N              one model over N GPUs (--split layer: by layers; docs/multi-gpu.md)\n"
             "  --slots N             N conversations at once (1..8)\n"
-            "  --fast                Qwen3.8 Flash Next's fast mode (prompts ~1.7x as fast, less exact on code)\n"
+            "  --fast                Qwen4 / Qwen3.8 Flash Next's fast mode (prompts ~1.7x as fast, less exact)\n"
+            "  --precise-f16         Qwen4 precise mode with the f16 KV cache (the default keeps an int8 one)\n"
             "  --think-budget N      at most N reasoning tokens a reply\n"
             "  --alias NAME          the model's id in the API (default: the file name)\n"
             "  --list-models         the models it can load, as JSON, each with its automatic context\n"
@@ -1560,11 +1674,13 @@ static int server_main(int argc, char** argv) {
             "                        (--speech-reserve BYTES: that much GPU memory kept for speech to text, a running server's\n"
             "                         /props speech_reserve_bytes, as its model switches keep it; --gpus N: as a split\n"
             "                         over N GPUs, shard 0's memory)\n"
-            "       inferzero-server -m FILE --plan-for 8,12,16,24 [--kind K] [--ram GB] [--trace F]\n"
+            "       inferzero-server -m FILE --plan-for 8,12,16,24 [--kind K] [--ram GB] [--plan-ram GB] [--trace F]\n"
             "                        what --ctx auto would load on GPUs of those sizes (GiB; an iGPU's: the\n"
             "                        RAM), nothing loaded: the context, the GPU's memory, the expert cache and its\n"
             "                        pools, the RAM tier. --kind: b70, b60, b580, a770, 140t, 140v, b390, xe-lpg\n"
             "                        (default this GPU); --ram: a card's system RAM (default this computer's);\n"
+            "                        --plan-ram: for a discrete card, the RAM it may map (default half the RAM, as\n"
+            "                        Windows does); it changes this plan only, not a start;\n"
             "                        --trace: an expert trace (ARC_XTRACE) replayed through each cache; other\n"
             "                        options as for a start (docs/plan-for.md)\n"
             "  -m, --model FILE      model GGUF; an mmproj-* image projector and an mtp-* drafter next to it are found\n"
@@ -1579,9 +1695,11 @@ static int server_main(int argc, char** argv) {
             "  --chunk N             prompt tokens per step (default 4096; with --ctx auto a MoE model 8192 where that\n"
             "                        keeps its context and its weights on the GPU (ARC_MOE_BIG_CHUNK=0: 4096, =1: 16384\n"
             "                        first); Flash Next 4096 on a split or a GPU of 20 GB or more (an iGPU's 15), else\n"
-            "                        2048; Gemma MoE 2048, Gemma with images at least 2048; DeepSeek-V4.1 1024; 512 when\n"
+            "                        2048; Gemma MoE 2048, Gemma with images at least 2048; DeepSeek-V4.1 1024;\n"
+            "                        Inkling 2 2048-8192 by the card's memory (an iGPU up to 4096); 512 when\n"
             "                        decoded weights stay resident on an iGPU or a card under 12 GB; a dense model that\n"
-            "                        nearly fills the GPU's memory 1024; --mtp with --ctx auto: 2048, then 1024, where\n"
+            "                        nearly fills the GPU's memory 1024 (a card of 11 GiB or more: 4096 where\n"
+            "                        that keeps every weight on it); --mtp with --ctx auto: 2048, then 1024, where\n"
             "                        the default leaves less than 32K of context)\n"
             "  --mtp                 speculative decoding with the model's MTP block or Gemma assistant drafter\n"
             "  --mtp-model FILE      an MTP head or drafter in a .gguf of its own (implies --mtp): Flash Next's\n"
@@ -1589,8 +1707,8 @@ static int server_main(int argc, char** argv) {
             "                        without an MTP block, the base model's .gguf (its block must match the model);\n"
             "                        without it, an mtp-*.gguf in the model's folder is taken\n"
             "  --mtp-drafts N        drafts per step, Qwen 2..7 (default: Qwen 27B-class 7, on discrete cards 4 (Alchemist,\n"
-            "                        B60 / B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B and Flash\n"
-            "                        Next 3; 9B 2); Gemma 4's drafter always drafts 3\n"
+            "                        B60 / B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B,\n"
+            "                        Qwen4 and Flash Next 3; 9B 2); Gemma 4's drafter always drafts 3\n"
             "  --mtp-min-p P         draft a further token only while the MTP block gives the last one at least this\n"
             "                        probability (default 0.5; lower: more drafts, higher: fewer)\n"
             "  --copy-draft          where the last tokens appeared earlier in the conversation, draft what followed\n"
@@ -1599,25 +1717,32 @@ static int server_main(int argc, char** argv) {
             "  --npu on|off|force    the NPU (Intel AI Boost) computes part of each prompt chunk next to the GPU\n"
             "                        (Qwen3.8 27B +15 %%, Gemma 4 12B +10 %%; others off, force: on anyway);\n"
             "                        kept when a request switches models; default off (or ARC_NPU=1)\n"
-            "  --gpus N              the model split over N GPUs (default 1; Qwen3.5 / 3.6 / 3.8 dense, the 35B-A3B, Flash\n"
-            "                        Next and DeepSeek-V4.1; docs/multi-gpu.md): text chat with --slots and batched\n"
-            "                        steps; no MTP / DFlash2, images, saved prompts or sessions yet\n"
+            "  --gpus N              the model split over N GPUs (default 1; Qwen3.5 / 3.6 / 3.8 dense, the\n"
+            "                        35B-A3B, Qwen4, Flash Next, Inkling 2 and DeepSeek-V4.1; docs/multi-gpu.md):\n"
+            "                        chat with --slots and batched steps, --mtp, --dspark, images (Qwen and Flash\n"
+            "                        Next); no DFlash2, saved prompts or sessions yet\n"
             "  --split tensor|layer  with --gpus: tensor (the default) splits each layer's matrices over the GPUs (fast on\n"
             "                        matching, well-linked cards); layer gives each GPU a range of the layers (the last\n"
             "                        ones on GPU 0), for a model one card cannot hold, at about one card's speed (Qwen\n"
-            "                        dense and standard MoE such as the 35B-A3B; not Flash Next, Gemma or DeepSeek; text\n"
-            "                        chat with --slots, as the tensor split). Gemma 4 runs on one GPU either way\n"
+            "                        dense, standard MoE such as the 35B-A3B, Qwen4, Flash Next, Inkling 2 and\n"
+            "                        Gemma 4, which splits this way only; not DeepSeek; chat with --slots, as the\n"
+            "                        tensor split)\n"
             "  --tensor-split a,b,.. with --split layer: each GPU's share of the layers (GPU 0's first; default equal)\n"
             "  --slots N             hold N conversations at once (1..8, default 1), each with its own KV cache and states\n"
             "                        of --ctx tokens (auto: the context that fits N of them; MoE with experts on the\n"
             "                        SSD: 128K in all, at least 32K each); requests in different slots take turns step\n"
             "                        by step (a prompt piece, a generated token), and requests generating at the same\n"
             "                        time run their next tokens and drafts in one pass (Qwen, Gemma 4; Flash Next\n"
-            "                        without a drafter; ARC_NO_BATCH=1: turns only)\n"
-            "  --dflash DIR          speculative decoding with a DFlash2 block drafter (z-lab Qwen3.8 27B, incoai\n"
-            "                        Qwen3.6 35B-A3B; 7 drafts per step); default with --mtp: a *DFlash2* drafter\n"
+            "                        without a drafter; DFlash2 drafts are checked in turn; ARC_NO_BATCH=1: turns\n"
+            "                        only)\n"
+            "  --dflash DIR|FILE     speculative decoding with a DFlash2 block drafter (z-lab Qwen3.8 27B, incoai\n"
+            "                        Qwen3.6 35B-A3B: a folder; Muse Glimmer: unsloth's dflash-*.gguf; 7 drafts per\n"
+            "                        step); default with --mtp: a *DFlash2* drafter\n"
             "                        for the model in the Hugging Face cache or the extra model folders, if any\n"
-            "                        (incoai Qwen3.8 Flash Next: with --dflash DIR only; no faster on an SSD-bound laptop)\n"
+            "                        (incoai Qwen3.8 Flash Next: with --dflash DIR only; no faster on an SSD-bound\n"
+            "                        laptop; Qwen4's, incoai / RadixArk Qwen4-35B-A3B-DFlash2: with --draft dflash,\n"
+            "                        the -df entry). With --ctx auto, a --dflash drafter that leaves no room for any\n"
+            "                        context is dropped (a warning; the model runs without it)\n"
             "  --no-dflash           no DFlash2 drafter (--mtp: the model's MTP block only)\n"
             "  --dspark FILE         Inkling 2: speculative decoding with its DSpark drafter (unsloth's\n"
             "                        dspark-Inkling-2-Mini-Q8_0.gguf; 3 drafts per step), for greedy requests\n"
@@ -1655,8 +1780,9 @@ static int server_main(int argc, char** argv) {
             "  --expert-cache-pct P  expert cache as a percentage of all experts\n"
             "  --driver-reserve-gb N GPU memory left to the driver, GiB (default 0.5; ARC_DRIVER_RESERVE_GB does the same)\n"
             "  --expert-ram-gb N     experts read from the SSD also kept in RAM, up to N GiB, and read from there again\n"
-            "                        (default: a GPU with memory of its own: the free RAM less 16 GiB; a model split\n"
-            "                        over GPUs: at most 32 GiB per GPU and 128 GiB in all; an iGPU: 0)\n"
+            "                        (default: a GPU with memory of its own: the free RAM less 16 GiB, grown\n"
+            "                        towards the experts its cache does not hold, 4 GiB of RAM left free; a model\n"
+            "                        split over GPUs: at most 32 GiB per GPU and 128 GiB in all; an iGPU: 0)\n"
             "  --pack FILE.gguf      make a package of a MoE model (its first part when split): the non-expert\n"
             "                        weights + an expert file under " ARC_DATA_HELP "models; afterwards\n"
             "                        the original GGUF can be moved away (e.g. to a USB disk)\n"
@@ -1664,13 +1790,21 @@ static int server_main(int argc, char** argv) {
             "  --attn-f32            f32 attention (tests)\n"
             "  --act256              one activation scale per 256 values in the prompt GEMMs (not 32; faster on XMX\n"
             "                        GPUs perhaps, less accurate: check the KL first)\n"
-            "  --fast                Qwen3.8 Flash Next's fast mode (as ARC_FN_PRECISE=0): one int8 pass, Q8_0 rows for the\n"
-            "                        PLE block, requantized Q4_K prompt rows: about 1.7x the prompt speed, KL on markdown\n"
-            "                        0.0033 -> 0.0415, prose 0.0073 -> 0.0109; other models are unchanged. The default is\n"
-            "                        the precise mode (--precise: BF16 hyper-connection, router and PLE rows, two int8 passes\n"
-            "                        everywhere, f16 keys and values). With ARC_XCPU (the CPU computing missed\n"
-            "                        experts: the default on discrete 16-lane cards) the CPU's experts run one pass by default;\n"
-            "                        ARC_XCPU_Q2=1: both (exact)\n"
+            "  --fast                Qwen4 / Qwen3.8 Flash Next's fast mode (ARC_FN_PRECISE=0): one int8 pass, Q8_0\n"
+            "                        rows for the PLE block, requantized Q4_K prompt rows: about 1.7x the prompt\n"
+            "                        speed, KL on markdown 0.0033 -> 0.0415, prose 0.0073 -> 0.0109 (Flash Next's);\n"
+            "                        other models are unchanged. The default is the precise mode (--precise: BF16\n"
+            "                        hyper-connection, router and PLE rows, two int8 passes everywhere; Qwen4's\n"
+            "                        keys and values int8, Flash Next's f16). With ARC_XCPU (the CPU computing\n"
+            "                        missed experts: the default on discrete 16-lane cards) the CPU's experts run\n"
+            "                        one pass by default; ARC_XCPU_Q2=1: both (exact)\n"
+            "  --faster-precise      Qwen4 / Flash Next's precise mode, the int8 KV cache (ARC_FN_PRECISE=2; Qwen4's\n"
+            "                        default since 2026-12-22; Flash Next's KL with it is not measured yet): four\n"
+            "                        64-dim scale blocks a row, a f16 ring of the last 128 tokens' K/V for decode\n"
+            "                        (single slot); Qwen4 at 64K about 0.6 GiB less than f16, more room for the\n"
+            "                        expert cache. Saved states carry -kv8\n"
+            "  --precise-f16         the precise mode with the f16 KV cache, Flash Next's default and Qwen4's before\n"
+            "                        2026-12-22 (ARC_FN_PRECISE=1); wins over --precise, --faster-precise and --fast\n"
             "  GPU: picked at start: Xe2 / Xe3 GPUs (no 8-lane sub-groups) get 16-lane kernels, and XMX for the prompt\n"
             "  GEMMs when their results match the DP4a kernels' on a test (ARC_NO_XMX=1: DP4a; ARC_NO_SG8=1: 16 lanes).\n"
             "  Discrete cards also: prompt attention as flash attention on XMX (ARC_ATTN_FX=0: off; iGPUs with 16-lane\n"
@@ -1682,6 +1816,8 @@ static int server_main(int argc, char** argv) {
             "  Alchemist cards (A770, A750, A580) take the Arc 140T preset: XMX and H8 on weights decoded just in time\n"
             "  (ARC_140T=0: off), a tile per prompt GEMM shape on one GPU (ARC_GEMM_XW_SHAPE=0: one tile) and the\n"
             "  32-token tiles' reads one step ahead (ARC_GEMM_XW_DB=0: off)\n"
+            "  A token's kernels go to the GPU in recorded lists where that is faster, by GPU and Linux driver\n"
+            "  (ARC_BATCH=64: on, 0: off; not ARC_NO_BATCH, which is about requests in several --slots)\n"
             "  --kernels DIR         kernel folder (default zero/kernels, looked for in the program's parent folder,\n"
             "                        next to the program, then the current folder)\n"
             "  --webui DIR           web UI folder (default webui, looked for the same way)\n"
@@ -2049,6 +2185,7 @@ static int server_main(int argc, char** argv) {
       set_modalities(j, cur->srv->has_vision(), cur->srv->has_audio());
       if (cur->eng->hp.qwen4) j.set("note", qwen4_note());
       if (cur->eng->hp.ds41) j.set("note", ds41_note());
+      if (cur->eng->hp.arch == "muse-glimmer") j.set("note", glimmer_note());
       sizes[cur->alias] = cur->srv->model_bytes_;
       d2.push(j);
       for (const Json& e : d.items()) d2.push(e);
@@ -2271,7 +2408,7 @@ static int server_main(int argc, char** argv) {
     for (char& c : path)
       if ((unsigned char)c < 0x20 || c == 0x7f) c = '?';
     const bool poll = rq.method == "GET" || rq.method == "HEAD" || rq.method == "OPTIONS" || rq.path == "/tokenize" ||
-                      rq.path == "/detokenize";
+                      rq.path == "/detokenize" || rq.path == "/v1/chats/live/beat";
     if (poll) {  // (a poll that keeps failing, e.g. /health without a model: logged once per path and status, again
                  //  after it succeeded)
       static std::mutex mu;
@@ -2298,6 +2435,12 @@ static int server_main(int argc, char** argv) {
               rs.error().c_str());
   };
   http.handler = [&](const HttpRequest& rq, HttpResponse& rs) {
+    // (an answer in a chat of the web UI: every device that shows the chat follows it, and it goes on without them)
+    if (rq.method == "POST" && rq.path == "/v1/chat/completions" && !rq.foreign && rq.headers.count("x-chat-id")) {
+      HttpRequest q = rq;
+      q.headers.erase("x-chat-id");
+      return livechat::hub().start(rq.header("x-chat-id"), rq.header("x-page-id"), q, rs, http.handler);
+    }
     // (Prometheus: numbers only, vLLM's names with inferzero:, tools/server_metrics.h)
     if (rq.path == "/metrics" && rq.method == "GET")
       return rs.send(200, "text/plain; version=0.0.4; charset=utf-8", zmet::render());

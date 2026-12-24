@@ -62,18 +62,20 @@ inline bool truthy(const Json& v) { return inkling::truthy(v); }
 // render_content: a string through esc(); parts: a picture <|patch|>, a video <|video|>, text through esc()
 inline std::string content(const Json& c) {
   if (c.is_string()) return esc(c.as_string());
-  std::string out;
+  std::string out, run;  // (run: the text parts in a row, through esc() as one, so no token forms where two meet)
   if (!c.is_array()) return out;
+  const auto flush = [&] { out += esc(run), run.clear(); };
   for (const Json& p : c.items()) {
     if (p.is_string()) {  // (a bare string part: text, as chat::content_text takes it; the template has none)
-      out += esc(p.as_string());
+      run += p.as_string();
       continue;
     }
     const std::string ty = p["type"].str();
-    if (ty == "image" || ty == "input_image" || ty == "image_url") out += kImageToken;
-    else if (ty == "video" || ty == "input_video" || ty == "video_url") out += "<|video|>";
-    else if (ty == "text" || ty == "input_text" || ty == "output_text") out += esc(p["text"].str());
+    if (ty == "image" || ty == "input_image" || ty == "image_url") flush(), out += kImageToken;
+    else if (ty == "video" || ty == "input_video" || ty == "video_url") flush(), out += "<|video|>";
+    else if (ty == "text" || ty == "input_text" || ty == "output_text") run += p["text"].str();
   }
+  flush();
   return out;
 }
 
@@ -225,6 +227,36 @@ inline std::string today() {
   char b[16];
   std::strftime(b, sizeof b, "%Y-%m-%d", &tm);
   return b;
+}
+
+// The date a chat began with, kept while it goes on. The system message comes first and holds the date, so with the
+// clock's date on every request the first one after midnight shared nothing with the held conversation: 248,158 tokens
+// were read again (Andr010-lang's log, #239, 2026-12-24).
+// date_end: the tokens up to the date's end ("Current date: 2026-12-24."), 0 where there is none near the start; text:
+// theirs with the date blanked. piece(id): a token's text
+template <class Piece>
+size_t date_end(const std::vector<int>& ids, Piece&& piece, std::string& text) {
+  static const std::string kDate = "Current date: ";
+  text.clear();
+  for (size_t i = 0; i < ids.size() && i < 128; ++i) {
+    text += piece(ids[i]);
+    const size_t p = text.find(kDate);
+    if (p == std::string::npos || text.size() < p + kDate.size() + 11) continue;
+    text.replace(p + kDate.size(), 10, "YYYY-MM-DD");
+    return i + 1;
+  }
+  return 0;
+}
+// how many tokens prompt P shares with a held or saved conversation when P takes that one's date (0: they differ in
+// more than the date before its end); head: the tokens P then begins with, in place of as many of its own
+template <class Piece>
+size_t shared_but_date(const std::vector<int>& P, const std::vector<int>& held, Piece&& piece, size_t& head) {
+  std::string a, b;
+  head = date_end(P, piece, a);
+  if (!head || date_end(held, piece, b) != head || a != b) return 0;
+  size_t n = head;
+  while (n < P.size() && n < held.size() && P[n] == held[n]) ++n;
+  return n;
 }
 
 struct Options {

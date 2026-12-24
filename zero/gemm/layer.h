@@ -226,8 +226,8 @@ gemm::Plan plan_dense(const GpuWeight& w, int Mp, int acc, bool act32) const {
   } else if (cur_T_ == 1) {
     p.route = gemm::Route::Gemv, p.why = "one token";
     plan_gemv(w, p.gemv);
-  } else if (cur_T_ > 1 && cur_T_ <= 8) {
-    p.route = gemm::Route::GemvMt, p.why = "2-8 rows";
+  } else if (cur_T_ > 1 && (cur_T_ <= 8 || (mt16_ && cur_T_ <= 16))) {
+    p.route = gemm::Route::GemvMt, p.why = cur_T_ <= 8 ? "2-8 rows" : "the drafter's 9-16 rows (mt16_)";
     plan_gemv_mt(w, acc, p.mt);
   } else if (h8_takes(w, Mp)) {
     p.route = gemm::Route::H8, p.why = "h8_takes";
@@ -263,9 +263,9 @@ static std::string plan_params_text(const gemm::Plan& p) {
   char b[160];
   switch (p.route) {
     case gemm::Route::Gemv:
-      snprintf(b, sizeof b, "%s rows %d (split-K %d x %d) pf %d%s%s%s", p.gemv.vk ? "gemv_v" : "gemv", p.gemv.rows,
+      snprintf(b, sizeof b, "%s rows %d (split-K %d x %d) pf %d%s%s%s%s", p.gemv.vk ? "gemv_v" : "gemv", p.gemv.rows,
                p.gemv.split, p.gemv.srows, p.gemv.pf, p.gemv.fused ? " Q2F" : "", p.gemv.grf256 ? " grf256" : "",
-               p.gemv.gdn_conv ? " gdn-conv epilogue" : "");
+               p.gemv.pair64 ? " pair64" : "", p.gemv.gdn_conv ? " gdn-conv epilogue" : "");
       return b;
     case gemm::Route::GemvMt:
       snprintf(b, sizeof b, "%s rows %d tb %d%s%s", p.mt.vk ? "gemv_mt_v" : "gemv_mt", p.mt.rows, p.mt.tb,
@@ -277,7 +277,8 @@ static std::string plan_params_text(const gemm::Plan& p) {
       return b;
     case gemm::Route::F32:  // (a product on the f32 strategy; a body's plan has no form: "-")
       if (!p.why || !p.why[0] || strcmp(p.why, "the caller's branch") == 0) return "-";
-      if (p.f32.form == 1) snprintf(b, sizeof b, "hc_gemm_f32 rows %d nb %d", p.f32.rows, p.f32.nb);
+      if (p.f32.form == 2) snprintf(b, sizeof b, "gemm_f32_x lanes %d tm %d", p.f32.lanes, p.f32.tm);
+      else if (p.f32.form == 1) snprintf(b, sizeof b, "hc_gemm_f32 rows %d nb %d", p.f32.rows, p.f32.nb);
       else snprintf(b, sizeof b, "gemv_bf16 rt %d tt %d", p.f32.rt, p.f32.tt);
       return b;
     case gemm::Route::VitF16:
@@ -343,3 +344,4 @@ std::set<std::string> gemm_outside_;
 #include "strategies/mixer.h"  // (the HC mixers' up projection and gated mean in one launch: hc_upmix)
 #include "strategies/expert.h"  // (the expert strategy: a MoE layer's routes, tiles and kernels; ExpertTiles)
 #include "strategies/attn.h"  // (the attention strategy: the Qwen models' attention plan, ARC_ATTN_PLAN)
+#include "strategies/attn_float.h"  // (the float attention: Gemma 4, Qwen3 dense)

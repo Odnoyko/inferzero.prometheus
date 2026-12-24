@@ -24,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "pp_cut.h"
 
 class PpEngine {
  public:
@@ -95,15 +96,19 @@ class PpEngine {
   // shares); core_ends: a loop core's cuts moved to its ends (the automatic shares: no shares given)
   static std::vector<int> cut(const std::string& path, int n, const std::vector<double>& shares, bool core_ends) {
     if (n < 2 || n > 64) throw std::runtime_error("--split layer: 2 to 64 GPUs");
-    int NL = 0;
+    int NL = 0, tail = -1;
     Loop l;
     {
       GgufFile g(path);
       const std::string a = g.get_str("general.architecture");
       NL = (int)g.get_int(a + ".block_count", 0) - (int)g.get_int(a + ".nextn_predict_layers", 0);  // (not the MTP layer)
       l = loop_of(g);
+      if (a == "gemma4") tail = pp_cut::gemma4_tail(NL, (int)g.get_int(a + ".attention.shared_kv_layers", 0));
     }
     std::vector<int> c = cut_layers(NL, n, shares.empty() ? auto_shares(n) : shares);
+    if (tail >= 0 && !pp_cut::last_stage_from(c, tail))
+      throw std::runtime_error("--split layer: this Gemma 4 splits over " + std::to_string(tail + 1) +
+                               " GPUs at most (its last layers share their K / V caches)");
     if (core_ends && l.start < l.end) cut_at_core_ends(c, l);
     return c;
   }
@@ -160,14 +165,8 @@ class PpEngine {
       so.mtp_model.clear();
       so.mtp_vocab = 0;
     }
-    so.dflash.clear();
-    if (!o.dflash.empty()) {
-      static std::once_flag said;
-      std::call_once(said, [] {
-        zlog::eprintf("inferzero: DFlash2 is not used on a split model yet: the MTP block (a layer split) or plain "
-                      "decoding\n");
-      });
-    }
+    // (DFlash2, 2026-12-21: every stage keeps so.dflash; the drafter on the last stage, the earlier ones capture their
+    //  target layers' features and pass them on, Engine::dfl_hand_out)
     so.npu = 0;
     // (the image encoder and speech to text run on GPU 0, the last stage's: --ctx auto's probes count them there only)
     if (r + 2 < (int)c.size()) so.stream_reserve = 0;
@@ -581,6 +580,7 @@ inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f,
     s.prompt_more = last.prompt_more;
     s.profile = last.profile;
     s.cancel = nullptr;
+    if (rows) s.dfl_hand_in();  // (DFlash2: the accumulator's rows of the stage before)
     try {
       f(s);
     } catch (const std::exception& e) {
@@ -593,8 +593,13 @@ inline void pp_mirror_start(Engine& last, const std::function<void(Engine&)>& f,
       if (k > 0) p.broken_ = true;
       throw;
     }
+    if (rows) s.dfl_hand_out(*p.stages_[p.sched_[k + 1].r]);  // (on this stage's GPU, still current)
   }
-  if (rows) p.seg_on(K - 1);  // (the last segment: the last stage's, its rows from the one before)
+  if (rows) {
+    Engine& e = p.seg_on(K - 1);
+    zrt::cur = zrt::devs[PpEngine::gpu_of(p.sched_[K - 1].r, S)];
+    e.dfl_hand_in();
+  }  // (the last segment: the last stage's, its rows from the one before)
   cancel_back.done = true;
 }
 inline void pp_mirror_finish(Engine& last, bool threw) {

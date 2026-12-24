@@ -121,14 +121,11 @@
     }
     if (body["min_p"].is_number()) sp.min_p = (float)body["min_p"].as_number();
     if (body["presence_penalty"].is_number()) sp.presence_penalty = (float)body["presence_penalty"].as_number();
-    // Qwen's reasoning: presence_penalty 1.5 unless the request sets one (Qwen's recommendation for thinking, against
-    // endless reasoning: the 35B once circled "Let's run." for 7,000 tokens without closing </think>); the answer and
-    // its tool calls keep the request's value (0: code is not penalized for reusing its tokens). Inkling 2 as well:
-    // asked for three names from a 30.5K-token document at temperature 0.7, its reasoning circled them to 2,500 tokens
-    // 3 of 4 times without it on an A770, with it 0 of 4 there and 1 of 4 on a Pro B60 (#210; llama.cpp's CPU path
-    // circles too: the model's, not the engine's)
-    // (not DeepSeek-V4.1: nothing measured there that asks for it)
-    const float think_pp = !gemma_ && !ds41_ && !body["presence_penalty"].is_number() ? 1.5f : sp.presence_penalty;
+    // (the reasoning's presence penalty when the request sends none: the model family's, kThinkPenalty in
+    //  tools/server.cpp; the answer and its tool calls keep the request's value, 0: code is not penalized for reusing
+    //  its tokens)
+    const float tpd = think_penalty_default();
+    const float think_pp = !body["presence_penalty"].is_number() && tpd >= 0.0f ? tpd : sp.presence_penalty;
     if (body["frequency_penalty"].is_number()) sp.frequency_penalty = (float)body["frequency_penalty"].as_number();
     if (body["repeat_penalty"].is_number()) sp.repeat_penalty = (float)body["repeat_penalty"].as_number();
     if (body["repeat_last_n"].is_number()) sp.repeat_last_n = (int)body["repeat_last_n"].as_clamped(64, -1, INT_MAX);
@@ -198,6 +195,7 @@
     if (max_tokens <= 0 || (int)P.size() + max_tokens > eng_.ctx) max_tokens = eng_.ctx - (int)P.size();
 
     if (!lock.owns_lock()) acquire(lock);
+    keep_date(P, body, input.sys_tokens);
     const int my_slot = claim_slot(lock, P, input.sys_tokens);
     struct SlotFree {  // (the lock is still held when this runs: declared after it)
       Server& s;
@@ -226,9 +224,11 @@
     const bool cache_prompt = !body["cache_prompt"].is_bool() || body["cache_prompt"].as_bool(true);
     size_t start = 0;
     if (cache_prompt) {
+      const std::vector<int> held = cached_;
       switch_conversation(P);
       load_prefix(P, sys_cut, folder);
       start = prepare_prefix(P);
+      say_reread(id, P, held, start, sys_cut);
     } else {
       // (the held conversation is saved first, as switch_conversation would; and the host snapshot of its system
       //  prompt goes too: a later request sharing this prompt's start would restore that other prompt's DeltaNet
@@ -1264,9 +1264,10 @@
     }
     Json msg = Json::object();
     msg.set("role", "assistant");
-    const std::string reasoning = parser.reasoning_text(text);
+    const std::string reasoning = chat::whole_utf8(parser.reasoning_text(text));
     // (an OCR model's OTSL tables as Markdown ones, tools/server_ocr.h)
-    const std::string content = ocr_ ? otsl_to_md(parser.content_text(text)) : parser.content_text(text);
+    const std::string whole = chat::whole_utf8(parser.content_text(text));
+    const std::string content = ocr_ ? otsl_to_md(whole) : whole;
     msg.set("content", content.empty() && tc_json.size() ? Json() : Json(content));
     if (!reasoning.empty()) msg.set("reasoning_content", reasoning);
     if (tc_json.size()) msg.set("tool_calls", tc_json);

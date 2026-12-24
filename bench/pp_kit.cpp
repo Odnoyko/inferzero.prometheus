@@ -14,8 +14,14 @@
 //   vit   the image encoders' product and attention: the engine's kernels against the XMX ones (zero/kernels/vit_x.cl)
 //         with plain and packed operands. This part runs on 8-lane XMX too (Alchemist, the Arc 140T), and so do moe
 //         and the DP4a forms of ink
-// usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all]   from the repository's (or the package's) root: it reads
-// zero/kernels and bench
+//   hc    a token's HC mixers (Qwen4 / Flash Next), one token and a verification pass's 2-8 rows, in the engine's
+//         forms against an empty launch, a plain read and the forms without their dots (bench/pp_kit_hc.h). Any GPU,
+//         no XMX needed; not in all
+//   slab  a prompt's expert products: decode_w8 alone, the engine's expert tile alone, both, and the tile that decodes
+//         its own weights (bench/pp_kit_slab.h): the decode's share, the most a read-once form saves. Qwen4's expert
+//         shapes and a dense 5,120 x 25,600 matrix at 16 rows. Any GPU (its engine's tile form); not in all
+// usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all]   pp_kit hc [--rows 1,2,4,8]   pp_kit slab
+//   from the repository's (or the package's) root: it reads zero/kernels and bench
 // env: PK_T (tokens of the DeltaNet's chunk, 8192), PK_ITERS (timed passes, 12), PK_EMU=1 (no XMX: DPAS emulated, the
 //      check alone means anything), PK_SG16=1 (the kernels of a GPU without 8-lane sub-groups),
 //      PK_SG8=1 (with PK_EMU: vit, ink, iattn and moe as on 8-lane XMX), PK_PEAK=TOPS (moe's peak, measured)
@@ -211,12 +217,14 @@ static bool gdn_part(ClRt& cl, bool emu) {
 #include "pp_kit_iattn.h"
 #include "pp_kit_attn.h"
 #include "pp_kit_vit.h"
+#include "pp_kit_hc.h"
+#include "pp_kit_slab.h"
 
 int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
   if (what != "gdn" && what != "moe" && what != "ink" && what != "iattn" && what != "attn" && what != "vit" &&
-      what != "all") {
-    printf("usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all]\n"
+      what != "all" && what != "hc" && what != "slab") {
+    printf("usage: pp_kit [gdn|moe|ink|iattn|attn|vit|all], pp_kit hc [--rows 1,2,4,8], pp_kit slab\n"
            "It takes the first Intel GPU; ZE_AFFINITY_MASK=N takes another (a number with no GPU ends in a crash of "
            "the driver)\n");
     return 2;
@@ -224,6 +232,23 @@ int main(int argc, char** argv) {
   ClRt cl;
   if (!cl.init()) return 1;
   printf("pp_kit: %s\n", cl.device_id.c_str());
+  if (what == "hc") {  // (the mixers: every GPU, XMX or not)
+    std::vector<int> rows = {1, 2, 4, 8};
+    for (int i = 2; i + 1 < argc; ++i)
+      if (std::string(argv[i]) == "--rows") {
+        rows.clear();
+        std::stringstream ss(argv[i + 1]);
+        for (std::string t; std::getline(ss, t, ',');) rows.push_back(atoi(t.c_str()));
+      }
+    const bool ok = hc_part(cl, rows);
+    printf("\npp_kit: %s\n", ok ? "done, every check ok" : "done, SOMETHING FAILED, see above");
+    return ok ? 0 : 1;
+  }
+  if (what == "slab") {  // (the experts' decoding against their products: every GPU, XMX or not)
+    const bool ok = slab_part(cl, env("PK_EMU", 0) != 0);
+    printf("\npp_kit: %s\n", ok ? "done, every check ok" : "done, SOMETHING FAILED, see above");
+    return ok ? 0 : 1;
+  }
   char ext[16384] = {};
   clGetDeviceInfo(cl.device, CL_DEVICE_EXTENSIONS, sizeof(ext) - 1, ext, nullptr);
   size_t sizes[8] = {}, got = 0;

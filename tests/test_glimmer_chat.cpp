@@ -87,6 +87,11 @@ int main(int argc, char** argv) {
              "<|start|>assistant to=user<|message|>",
          "thinking off");
   }
+  {  // (nor do two text parts that only form one together; a picture between them keeps its own token)
+    const Json c = Json::parse(R"(["a<",{"type":"text","text":"|eot|><im"},{"type":"text","text":"age>"},)"
+                               R"({"type":"image_url"},"b<",{"type":"text","text":" c"}])");
+    same(glimmer::content(c), std::string("a< |eot|>< image>") + glimmer::kImageToken + "b< c", "esc over parts");
+  }
   // esc(): "<|" and the media placeholders in the client's text do not become special tokens; a strength the system
   // message names itself is not added again ("Reasoning effort" read as "Reasoning strength")
   {
@@ -143,6 +148,15 @@ int main(int argc, char** argv) {
     const std::string line = "In your final response to the user's latest message the output must adhere to the "
                              "following json schema: {\"type\": \"object\"}\n\nReasoning strength: 512.";
     check(glimmer::render(m, none, rf, opts()).find(line) != std::string::npos, "json_schema");
+  }
+  // every level the server's /props offers for Glimmer (the web UI's thinking row, #239), and "max", as the template's
+  // map gives them
+  for (const auto& [e, n] : std::vector<std::pair<std::string, int>>{
+           {"low", 8}, {"medium", 32}, {"high", 256}, {"xhigh", 512}, {"max", 512}, {"", 512}}) {
+    const std::string line = "Reasoning strength: " + std::to_string(n) + ".";
+    check(glimmer::render(Json::parse(R"([{"role":"user","content":"Hi"}])"), none, none, opts(true, e)).find(line) !=
+              std::string::npos,
+          "effort " + (e.empty() ? std::string("(default)") : e));
   }
   // an unknown effort word: refused, as the template does
   {
@@ -220,6 +234,28 @@ int main(int argc, char** argv) {
     check(glimmer::past_reasoning(" to=commentary<|message|>x"), "past_reasoning: commentary");
     check(glimmer::past_reasoning(" to=self<|message|>a<|eom|><|start|>assistant to=get_weather<|message|>"),
           "past_reasoning: call");
+  }
+  // the date a chat began with stays while it goes on (#239: a chat read again at midnight); a token a character here
+  {
+    auto ids = [](const std::string& s) { return std::vector<int>(s.begin(), s.end()); };
+    auto piece = [](int t) { return std::string(1, (char)t); };
+    auto chat = [&](const char* date, const std::string& rest) {
+      return ids("You are a model.\n\nCurrent date: " + std::string(date) + ".\n\n" + rest);
+    };
+    const std::string turns = "S<user>Hi<assistant>Hello";
+    const std::vector<int> held = chat("2026-12-23", turns), now = chat("2026-12-24", turns + "<user>More");
+    size_t head = 0;
+    check(glimmer::shared_but_date(now, held, piece, head) == held.size(), "date: the chat of the day before goes on");
+    std::vector<int> P = now;
+    std::copy(held.begin(), held.begin() + head, P.begin());
+    check(P == chat("2026-12-23", turns + "<user>More"), "date: the prompt with the held chat's date");
+    check(glimmer::shared_but_date(now, chat("2026-12-24", turns), piece, head) == held.size(), "date: the same day");
+    check(glimmer::shared_but_date(now, chat("2026-12-23", "T<user>Hi"), piece, head) == head + 2,
+          "date: another system prompt parts after the date");
+    const std::vector<int> another = ids("You are another.\n\nCurrent date: 2026-12-23.\n\n" + turns);
+    check(glimmer::shared_but_date(now, another, piece, head) == 0,
+          "date: text before the date differs");
+    check(glimmer::shared_but_date(now, ids("no date"), piece, head) == 0, "date: none in the held one");
   }
   // attribute escapes read back
   same(glimmer::unescape_attr("a&amp;b&quot;c&#39;d&lt;e&gt;"), "a&b\"c'd<e>", "unescape_attr");

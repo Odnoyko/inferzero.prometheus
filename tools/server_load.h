@@ -159,15 +159,11 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   //  (--ctx auto) and the engine's count the same figure in this load. #127)
   Engine::note_ram_available();
   const ServeOpts so_given = so;  // (failsafe: a split that cannot load loads on one GPU with these)
-  if (so.gpus > 1) {  // (tensor split: MTP and copy drafting run across shards; DFlash2 remains off)
-    if (!so.eo.dflash.empty())
-      LOG_INF("--gpus %d: DFlash2 drafting is off for a split model for now\n", so.gpus);
+  if (so.gpus > 1) {  // (MTP, DFlash2 and copy drafting run across the GPUs on both splits)
     if (so.eo.copy_draft || (getenv("ARC_COPY_DRAFT") && atoi(getenv("ARC_COPY_DRAFT")) != 0))
       LOG_INF("--gpus %d: copy drafting on; verification and rollback run on every shard\n", so.gpus);
     if (!so.split_layer && !so.shares.empty())
       LOG_WRN("--tensor-split is for --split layer (each GPU's share of the layers); the tensor split ignores it\n");
-    so.eo.dflash.clear();
-    so.dflash_auto = false;
     so.prefix_cache = false;
     so.sess_gb = 0;
   }
@@ -304,6 +300,24 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
     if (so.gpus <= 1) a = moe_grow_chunk(model, eo, a, probe, true);
     // (a split model whose shard does not fit either: the floor, as before; the split's own load checks each GPU and
     //  falls back to one GPU, where the refusal below then speaks)
+    // (a drafter given with --dflash that leaves no room for the smallest context: the model loads without it, as when
+    //  the drafter cannot be read, zero/engine_load.h. A 16 GB card's Muse Glimmer with its 2.8 GB drafter next to
+    //  the encoders' reserve was refused until 2026-12-21)
+    if (a.ctx <= 0 && !eo.dflash.empty()) {
+      EngineOptions e2 = eo;
+      e2.dflash.clear();
+      const AutoCtx t = probe(e2);
+      if (t.ctx > 0) {
+        std::error_code fec;
+        const std::filesystem::path dp(eo.dflash);
+        const uintmax_t db = std::filesystem::file_size(
+            std::filesystem::is_directory(dp, fec) ? dp / "model.safetensors" : dp, fec);
+        LOG_WRN("--dflash: the drafter does not fit next to the model (needs %.2f GiB); the model runs without it\n",
+                fec ? 0.0 : db / 1073741824.0);
+        eo = e2, a = t;
+        a = mtp_trade_chunk(eo, a, probe, true);
+      }
+    }
     if (a.ctx <= 0 && so.gpus > 1) a.ctx = 4096;
     if (a.ctx <= 0) {  // (refused here, before any GPU memory is taken: a switch goes back to the model before it)
 #ifdef _WIN32
@@ -708,6 +722,9 @@ static std::unique_ptr<Loaded> load_model(const std::string& model, const std::s
   if (!eo.mtp) layout += "-std";
   if (eo.mtp && !eo.dflash.empty() && !eo.mtp_block) layout += "-nomtp";
   if (L->eng->hp.gemma) layout += "-q2";  // (Gemma 4: two-pass states; the one-pass ones of before 2026-10-22 stay unused)
+  // (precise mode with the int8 KV cache, Qwen4's default since 2026-12-22: its own saved states, apart from the
+  //  f16 ones (ARC_FN_PRECISE=1) and the fast mode's)
+  if (L->eng->kv8_precise_on()) layout += "-kv8";
   // (the engine's own attention mode, not eo's: precise Flash Next turns int8 attention off in the
   //  engine, whose states then cannot be saved; with eo's the caches opened, saved nothing, and deleted the files the
   //  same model had saved in its fast mode as unreadable. Audit 2026-11-14)

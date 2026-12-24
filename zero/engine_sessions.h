@@ -22,6 +22,7 @@
     if (hp.inkling) return 0;  // (Inkling 2: its 48 cache slots and conv states are not saved yet, zero/engine_inkling.h)
     if (hp.ds41) return ds_saved_size();  // (DeepSeek-V4.1: a layout of its own, zero/engine_ds41.h)
     if (!opt.attn_int8) return 0;
+    att_keep();
     std::vector<int32_t> hdr;
     std::vector<Seg> segs;
     save_layout(keep_from, hdr, segs);
@@ -29,9 +30,13 @@
     for (const Seg& sg : segs) n += sg.n;
     if (hsnap_saved(true)) {
       for (const auto& v : hsnap_.S) n += v.size();
+      if (qsa_tail_buf_) n += hsnap_.qtail.size();
       if (has_mtp) n += hsnap_.h.size();
       for (const auto& v : hsnap_.ring) n += v.size();
     }
+    for (const Snap& s : snaps_)
+      if (s.pos >= 0 && s.att_ok)
+        for (const auto& v : s.att) n += v.size();
     return n;
   }
   // (a host snapshot written with the conversation: one there is; a ring model's only with its window's copy, which
@@ -44,6 +49,7 @@
     if (hp.ds41) return ds_save_state(out, host_snapshot);
     if (!opt.attn_int8) return false;
     flush_mtp_pending();
+    att_keep();
     std::vector<int32_t> hdr;
     std::vector<Seg> segs;
     save_layout(keep_from, hdr, segs, host_snapshot);
@@ -54,7 +60,20 @@
       if (has_mtp) ok = ok && out(hsnap_.h.data(), hsnap_.h.size());
       for (const auto& v : hsnap_.ring) ok = ok && out(v.data(), v.size());  // (the shared attention's window)
     }
+    for (const Snap& s : snaps_)  // (and each snapshot's, so that a new message goes on from its turn's start)
+      if (s.pos >= 0 && s.att_ok)
+        for (const auto& v : s.att) ok = ok && out(v.data(), v.size());
     return ok;
+  }
+  // (the shared attention's window before p, as att_copy took it: one vector per KV range)
+  bool window_in(int p, std::vector<std::vector<uint8_t>>& ring, FILE* f) {
+    std::vector<int> unit;
+    const auto segs = att_segs(p, true, &unit);
+    ring.assign(unit.empty() ? 0 : unit.back() + 1, {});
+    for (size_t i = 0; i < segs.size(); ++i) ring[unit[i]].resize(ring[unit[i]].size() + segs[i].n);
+    for (auto& v : ring)
+      if (!get(f, v.data(), v.size())) return false;
+    return true;
   }
   bool load_state(FILE* f) {
     if (hp.inkling) return false;  // (as saved_size: nothing of it was saved)
@@ -67,9 +86,9 @@
     std::vector<int32_t> hdr(11);
     if (!get(f, hdr.data(), hdr.size() * 4)) return false;
     const int spos = hdr[7], swh = hdr[8], slo = hdr[9];
-    if (hdr[0] != kStateMagic || hdr[1] != 2 || hdr[2] != hp.n_layer || hdr[3] != hp.n_embd || hdr[4] != hp.n_vocab ||
-        hdr[5] != state_flags() || hdr[6] != (has_mtp ? 1 : 0) || hdr[10] != (int)kl.size() || spos < 0 ||
-        spos > ctx || swh < 0 || swh > ctx || slo < 0)
+    if (hdr[0] != kStateMagic || hdr[1] != state_version() || hdr[2] != hp.n_layer || hdr[3] != hp.n_embd ||
+        hdr[4] != hp.n_vocab || hdr[5] != state_flags() || hdr[6] != (has_mtp ? 1 : 0) ||
+        hdr[10] != (int)kl.size() || spos < 0 || spos > ctx || swh < 0 || swh > ctx || slo < 0)
       return false;
     std::vector<int32_t> geo(kl.size() * 5);
     if (!get(f, geo.data(), geo.size() * 4)) return false;
@@ -107,17 +126,14 @@
         ok = ok && get(f, hsnap_.qtail.data(), hsnap_.qtail.size());
       }
       if (has_mtp) {
-        hsnap_.h.resize((size_t)hp.n_embd * 4);
+        hsnap_.h.resize(mtp_hw() * 4);
         ok = ok && get(f, hsnap_.h.data(), hsnap_.h.size());
       }
-      if (att_rings()) {  // (the shared attention's window, as att_take copied it: one vector per KV range)
-        std::vector<int> unit;
-        const auto segs = att_segs(hpos, true, &unit);
-        hsnap_.ring.assign(unit.empty() ? 0 : unit.back() + 1, {});
-        for (size_t i = 0; i < segs.size(); ++i) hsnap_.ring[unit[i]].resize(hsnap_.ring[unit[i]].size() + segs[i].n);
-        for (size_t u = 0; u < hsnap_.ring.size() && ok; ++u) ok = get(f, hsnap_.ring[u].data(), hsnap_.ring[u].size());
-      }
+      if (att_rings()) ok = ok && window_in(hpos, hsnap_.ring, f);
     }
+    if (att_rings())
+      for (int i = 0; i < ns; ++i)
+        if (sp[i] >= 0) ok = ok && window_in(sp[i], snaps_[i].att, f);
     if (!ok) {
       reset();
       for (int i = 0; i < (int)snaps_.size(); ++i) drop_snapshot(i);
@@ -126,9 +142,13 @@
     }
     for (int i = 0; i < ns; ++i)
       if (sp[i] >= 0) snaps_[i].pos = sp[i];
-    for (Snap& s : snaps_) s.ring_ok = s.ring_want = s.att_ok = s.att_want = false;  // (none holds a ring's copy)
+    for (Snap& s : snaps_) {  // (none holds a copy of Gemma's rings; the shared attention's was saved with it)
+      s.ring_ok = s.ring_want = s.att_want = false;
+      s.att_ok = att_rings() && s.pos >= 0;
+    }
     hsnap_.pos = hpos;
     pos = spos;
+    kv8_ring_from_ = pos;  // (the f16 ring is not saved: restored keys read from int8)
     if (has_ple()) ple_sync();  // (the PLE ids before pos, from the state just loaded: as restore() does)
     written_hi_ = swh;
     swa_lo_ = slo;
@@ -136,6 +156,7 @@
     att_lo_ = slo;
     pend_toks_.clear();
     last_drafts_.clear();
+    mtp_tier_.reset();
     attn_in_ready_ = ffn_in_ready_ = false;
     rt_pos_[0] = rt_pos_[1] = -1;
     return true;
@@ -165,10 +186,11 @@
     GpuWeight gate, up, down;
     // MoE FFN: router (+ shared-expert gate row), shared expert, routed experts (gate/up/down codes and scales)
     GpuWeight router, gate_sh, up_sh, down_sh;
+    cl_mem ebias = nullptr;  // (a sigmoid router: added to an expert's weight for the choice)
     // single tokens: router rows (padded to rgu_rows()) + shared-expert gate + up rows, one Q8_0 GEMV (they read
     // the same input; three small GEMVs each paid a launch's fixed cost)
     GpuWeight rgu;
-    GpuWeight gu_sh;  // (ARC_MT_STACK=1: rgu's rows [NRP, NRP + 2 Fs), the shared expert's gate | up stacked)
+    GpuWeight gu_sh;  // (with an f32 router: rgu's rows [NRP, NRP + 2 Fs), the shared expert's gate | up stacked)
     cl_mem ex_q[3] = {}, ex_s[3] = {};
     uint32_t ex_type[3] = {};  // (standard expert tensors: their GGUF types; ex_q = the GPU raw form)
     std::vector<cl_mem> ex_sub[3];  // views of ex_q per group of moe_group_ experts (prompt GEMM path, made on use)
@@ -180,7 +202,7 @@
     bool swa = false, has_v = true;
     int nkv = 0, hd = 0, cap = 0;  // kv heads, head size, KV-cache capacity (positions; ring for sliding window)
     float out_scale = 1.0f;
-    cl_mem post_attn = nullptr, ffn_norm = nullptr, post_ffw = nullptr, rope_ff = nullptr;
+    cl_mem rope_ff = nullptr;
     int kv_src = -1;            // shared KV: the layer whose cache this layer reads (no K/V of its own)
     bool i8 = true;             // Gemma 4: keeps the int8 K / V copy (only the layers the drafter reads)
     cl_mem router_bf16 = nullptr;  // Flash Next precise: the router rows in BF16 (read by gemv_bf16 with f32 inputs)
@@ -223,6 +245,10 @@
   };
   std::vector<Snap> snaps_;
   static constexpr int32_t kStateMagic = 0x53435241;  // "ARCS"
+  // (3 since 2026-12-24 where the MTP's hidden row is wider than n_embd, Flash Next and Qwen4: version 2 kept only its
+  //  first stream in the snapshots. Every other model's layout is version 2's, so its saved chats still load)
+  // (4 since 2026-12-24 for the shared attention's rings, Muse Glimmer: each snapshot's window is saved with it)
+  int32_t state_version() const { return att_rings() ? 4 : has_mtp && mtp_hw() != (size_t)hp.n_embd ? 3 : 2; }
   struct HostSnap {
     int pos = -1;
     std::vector<std::vector<uint8_t>> S;  // per recurrent layer: state, conv state
@@ -248,6 +274,7 @@
     double dfl_ema = 4.0;
     int dfl_wait = 0, dfl_gap = 8;
     bool dfl_probe = false, dfl_used = false, vrows = false;
+    MtpVocabTierState mtp_tier;
     std::vector<int> last_drafts;
   };
   struct SlotView { ZMem* m; int role; size_t off; };
@@ -357,10 +384,11 @@
       if (hp.swa_rings) {
         if (L.kv_src < 0) v.push_back({&L, L.nkv, L.hd, L.cap, L.hd / 64});
       } else if (!hp.recurrent(L.il) && (L.kq || L.kc)) {  // (an idle shard's attention layers hold no cache, #202)
-        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), 1});  // (a ring's rows: att_cap)
+        // (a ring's rows: att_cap)
+        v.push_back({&L, hp.n_head_kv, hp.head_dim, att_cap(L.att, ctx), kv8_sb(hp.head_dim)});
       }
     }
-    if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, 1});
+    if (mtp_block_) v.push_back({&mtp_, std::max(hp.n_head_kv, mtp_g_nkv_), hp.head_dim, ctx, kv8_sb(hp.head_dim)});
     return v;
   }
   int kv_hi() const { return hp.swa_rings ? std::max(pos, written_hi_) : pos; }  // positions the caches hold
@@ -429,7 +457,7 @@
         v.push_back({sn.conv[k], 0, conv_bytes()});
       }
       if (qsa_tail_buf_ && sn.qtail) v.push_back({sn.qtail, 0, qsa_tail_buf_->size});
-      if (has_mtp) v.push_back({sn.h, 0, (size_t)hp.n_embd * 4});
+      if (has_mtp) v.push_back({sn.h, 0, mtp_hw() * 4});
     }
     if (has_mtp) v.push_back({hlast_, 0, mtp_hw() * 4});
     return v;
@@ -455,8 +483,8 @@
     // positions [0, pos) (beyond pos a Gemma cache may still hold a longer, rewound conversation: not needed)
     // (slo: the sliding layers' first position kept, Gemma's or the shared attention's rings', engine_rings.h)
     const int hi = pos, slo = hp.swa_rings ? swa_save_lo(keep_from) : att_rings() ? att_save_lo(keep_from) : 0;
-    hdr = {kStateMagic, 2, hp.n_layer, hp.n_embd, hp.n_vocab, state_flags(), has_mtp ? 1 : 0, pos, pos, slo,
-           (int)kl.size()};
+    hdr = {kStateMagic, state_version(), hp.n_layer, hp.n_embd, hp.n_vocab, state_flags(), has_mtp ? 1 : 0, pos, pos,
+           slo, (int)kl.size()};
     std::vector<std::pair<int, int>> br;  // blocks [b0, b1) saved per KV layer
     for (const KvGeom& k : kl) {
       const int b0 = k.L->swa || k.L->att.ring ? slo / 16 : 0, b1 = std::max(b0, (hi + 15) / 16);
@@ -464,7 +492,7 @@
       hdr.insert(hdr.end(), {k.nkv, k.hd, k.sb, b0, b1});
     }
     std::vector<int> sp;
-    for (const Snap& sn : snaps_) sp.push_back(sn.pos);
+    for (const Snap& sn : snaps_) sp.push_back(att_rings() && !sn.att_ok ? -1 : sn.pos);
     hdr.push_back((int)sp.size());
     hdr.insert(hdr.end(), sp.begin(), sp.end());
     hdr.push_back(hsnap_saved(host_snapshot) ? hsnap_.pos : -1);
@@ -544,6 +572,12 @@
   cl_kernel k_gdn_recur_n_ = nullptr;
   cl_mem gnorm_cnt_ = nullptr;
   std::string gdn_recur_defs_;
+  // (ARC_MOE_ROUTE_EPI=1 / 0, else the kind's, gemm::KindMoe::route: one token's expert routing in the router's launch,
+  //  gemm/strategies/gemv.h MRouteEpi)
+  bool moe_route_epi_on() const {
+    static const int env = getenv("ARC_MOE_ROUTE_EPI") ? (atoi(getenv("ARC_MOE_ROUTE_EPI")) != 0 ? 1 : 0) : -1;
+    return env >= 0 ? env == 1 : gemm::kind_entry(gemm_kind()).moe.route;
+  }
   static bool gdn_norm_epi_on() {
     static const bool on = getenv("ARC_GDN_NORM_EPI") && atoi(getenv("ARC_GDN_NORM_EPI")) != 0;
     return on;
@@ -612,6 +646,7 @@
   // Gemma 4: the layer whose KV cache layer il uses (its own, or llama.cpp's KV reuse rule)
   int g4_kv_layer(int il) const { return il >= hp.n_layer_kv ? hp.n_layer_kv - (hp.swa[il] ? 2 : 1) : il; }
   int swa_cap_ = 0, written_hi_ = 0;  // Gemma: sliding-window ring capacity, highest position written + 1
+  int kv8_ring_from_ = 0;  // (first position whose K/V is in the KV8 f16 ring; a loaded/restored state starts at pos)
   // ---- a dense model that nearly fills the GPU share (iGPU, weights over 85 % of it: Gemma 4 31B, 17.7 GB in a 19.2 GiB
   // share, left ~4K tokens of context): part of its weights in host memory (the same DRAM; ~91 % of device memory's
   // read speed, measured 64.4 vs 70.8 GB/s; not counted in the share), prompt chunks of 1024, and the sliding-window
@@ -993,8 +1028,10 @@
   cl_mem qz_out_ = nullptr, qz_z_ = nullptr, qz_ab_ = nullptr;  // stacked DeltaNet input projections' output, its views
   bool has_qz_ = false;
   size_t mem_mtp_ = 0, mem_mtp_rb_ = 0, mem_bufs_ = 0, mem_load_ = 0;  // GPU bytes: MTP, rollback, buffers, load
-  // router rows padded to 128 (512 bytes: the shared-expert part of rgu_out_ starts at a sub-buffer alignment)
-  int rgu_rows() const { return (hp.router_rows() + 127) / 128 * 128; }
+  // router rows padded to 32: the shared expert's rows start 512-byte aligned in the stacked weights (32 rows of
+  // 272-byte Q8_0 superblocks, load_moe's check) and 128-byte aligned in rgu_out_. (128 until 2026-12-24: 96 rows of
+  // zeros more in each layer's one-token GEMV)
+  int rgu_rows() const { return (hp.router_rows() + 31) / 32 * 32; }
   size_t stage_need_q_[kRoles] = {}, stage_need_h_[kRoles] = {};
   size_t stage_have_q_[kRoles] = {}, stage_have_h_[kRoles] = {};  // (bytes allocated: ensure_stage)
   // just-in-time W8 staging large enough for every matrix made since alloc_buffers (the vision encoder's, made later)
@@ -1048,15 +1085,21 @@
   }
   // MoE: router logits, routing, slots (token, expert pairs grouped by expert), expert activations and outputs
   std::string moe_src_;
-  cl_mem gmlp_ = nullptr, gmoe_ = nullptr;  // (Gemma 4 experts, see layer_gemma_ffn)
+  cl_mem gmlp_ = nullptr, gmoe_ = nullptr;  // (Gemma 4 experts, see gemma_experts)
   cl_mem rl_ = nullptr, mids_ = nullptr, mwts_ = nullptr, sgate_ = nullptr, mcount_ = nullptr, moffs_ = nullptr,
          mcursor_ = nullptr, mtiles_ = nullptr, stok_ = nullptr, swt_ = nullptr, minv_ = nullptr, mh_ = nullptr,
          mhq_ = nullptr, mhsc_ = nullptr, my_ = nullptr, msh_ = nullptr, mtstart_ = nullptr;
+  cl_mem lat_ = nullptr;  // (the experts' input and then their sum, in their latent space: Hparams::n_embd_exp)
   cl_mem mtiles2_ = nullptr, mtstart2_ = nullptr;  // (moe_rg's XMX form's tiles of 32 / 64 slots, ARC_MOE_RG_TM)
   int slots_ = 0;  // slot capacity (max_chunk * n_expert_used): row stride of mhsc_
   // prompt chunks of standard-type experts: a group of moe_group_ experts at a time decoded into W8 (moe_wq_ /
   // moe_wh_), then the int8 GEMM over that group's slot tiles (gemm.cl MOE_TILES)
   cl_mem moe_wq_ = nullptr, moe_wh_ = nullptr;
+  // (ARC_MOE_ONE: the activation rows with one scale each, the residual's rows moe1_r2_ bytes further on;
+  //  zero/gemm/strategies/expert.h moe_one)
+  cl_mem moe1_aq_ = nullptr, moe1_sc_ = nullptr, moe1_wr_ = nullptr;  // (wr: the weights' residual plane)
+  size_t moe1_r2_ = 0;
+  bool one_said_ = false;
   // one token, streamed experts: the tiles of its cached and of its missing experts (layer_moe, ARC_XSPLIT)
   cl_mem xt_hit_ = nullptr, xt_miss_ = nullptr;
   bool xs_warm_ = false;  // (the warm-up's one token whose whole layers take the split's partial forms, layer_moe ex_for)

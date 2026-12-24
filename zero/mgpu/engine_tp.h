@@ -160,8 +160,8 @@ struct TpComm {
       std::this_thread::yield();
       if (spins % 1024) continue;
       const auto now = std::chrono::steady_clock::now();
-      const unsigned long long b = io_beat();  // (an expert read or a kernel build finished: slow, not hung)
-      if (t0 == std::chrono::steady_clock::time_point{} || b != beat) t0 = now, beat = b;
+      // (an expert read or a kernel build finished, or a build runs: slow, not hung)
+      if (io_alive(beat) || t0 == std::chrono::steady_clock::time_point{}) t0 = now;
       if (std::chrono::duration<double>(now - t0).count() < timeout_s) continue;
       std::string late;
       for (int k = 0; k < n; ++k)
@@ -193,8 +193,8 @@ struct TpComm {
       std::this_thread::yield();  // (a prompt chunk's GEMMs take milliseconds: let the core go)
       if (spins % 1024) continue;
       const auto now = std::chrono::steady_clock::now();
-      const unsigned long long b = io_beat();  // (an expert read or a kernel build finished: slow, not hung)
-      if (t0 == std::chrono::steady_clock::time_point{} || b != beat) t0 = now, beat = b;
+      // (an expert read or a kernel build finished, or a build runs: slow, not hung)
+      if (io_alive(beat) || t0 == std::chrono::steady_clock::time_point{}) t0 = now;
       if (std::chrono::duration<double>(now - t0).count() < timeout_s) continue;
       std::string late;
       for (int k = 0; k < n; ++k)
@@ -1168,6 +1168,7 @@ class TpEngine {
   // Conversation slots (EngineOptions::slots): every shard binds the same slot; forward() feeds the bound one.
   int slot_count() const { return shards_[0]->slot_count(); }
   int batch_rows() const { return shards_[0]->batch_rows(); }
+  int batch_verify_rows() const { return shards_[0]->batch_verify_rows(); }
   bool batch_ok() const { return shards_[0]->batch_ok(); }
   void bind(int s) { run_all([&](int r) { shards_[r]->bind(s); }); }
   // One drafting step on every shard (runz --spill-scan): a token forwarded, mtp_draft, the verification pass of the
@@ -1287,6 +1288,9 @@ class TpEngine {
       so.tp_rank = r;
       so.tp_size = n;
       so.sysman_cap_override = tp_sysman_cap;
+      // (GPU 0 ran without the DFlash2 drafter it could not read: the others too. Their part skips GPU 0's checks, so
+      //  they kept theirs and their first draft step waited on a broadcast GPU 0 never sized; 3x B580, #261)
+      if (r > 0 && shards_[0] && !shards_[0]->dfl_) so.dflash.clear();
       zrt::oom_throws = true;  // (failsafe: a shard short of memory throws, the server loads on one GPU instead)
       zrt::oom_test = r == oom_rank;
       std::unique_ptr<Engine> made;
@@ -1322,7 +1326,11 @@ class TpEngine {
                                  std::to_string(shards_[r]->max_chunk) + ", ctx " + std::to_string(shards_[r]->ctx) +
                                  "): give --budget, --chunk and --ctx");
     for (int r = 1; r < n; ++r) comm_.vocab_start[r] = comm_.vocab_start[r - 1] + shards_[r - 1]->n_logits();
-    comm_.mtp_on = e0.mtp_placed() || e0.dsp_on();
+    for (int r = 1; r < n; ++r)  // (failsafe: a drafter on some shards only; their draft steps would not meet)
+      if (shards_[r]->dfl_ != e0.dfl_)
+        throw std::runtime_error("--gpus: GPU " + std::to_string(r) +
+                                 " could not read the DFlash2 drafter that GPU 0 did: give --no-dflash");
+    comm_.mtp_on = e0.mtp_placed() || e0.dsp_on() || e0.dfl_;
     for (int r = 0; r < n; ++r) shards_[r]->mtp_split_on_ = comm_.mtp_on;
     comm_.mtp_row.assign((size_t)e0.hp.n_embd, 0.0f);
     if (o.mtp) zlog::eprintf("inferzero: MTP drafting on the split: %s\n", comm_.mtp_on ? "on (the MTP layer is on GPU 0)" : "off (copy drafting only)");
@@ -1330,6 +1338,12 @@ class TpEngine {
       comm_.dsp_part = std::max((size_t)8 * e0.hp.n_embd, (size_t)2 * 7 * 64);
       comm_.dsp_x.assign((size_t)n * comm_.dsp_part, 0.0f);
       zlog::eprintf("inferzero: DSpark drafting on the split: the block on GPU 0, the candidates on every GPU\n");
+    }
+    if (e0.dfl_) {  // (DFlash2: its 15 draft rows of n_embd from GPU 0, or 15 rows x (2 top-K + 2) floats a shard)
+      comm_.dsp_part = std::max({comm_.dsp_part, (size_t)15 * e0.hp.n_embd,
+                                  (size_t)15 * (2 * e0.dfl_top_k() + 2)});
+      comm_.dsp_x.assign((size_t)n * comm_.dsp_part, 0.0f);
+      zlog::eprintf("inferzero: DFlash2 drafting on the split: the drafter on GPU 0, the head on every GPU\n");
     }
     comm_.slot_floats = (size_t)e0.max_chunk * e0.hp.n_embd;
     zrt::oom_throws = true;
@@ -1809,7 +1823,9 @@ class TpEngine {
         return;
       }
       const int64_t g = progress();
-      if (g != last_gen) last_gen = g, moved = now, warned = false;
+      // (a build still running counts too: one longer than the limit changes no count, zero/io_beat.h)
+      if (g != last_gen || g_kernel_builds_live.load(std::memory_order_relaxed) > 0)
+        last_gen = g, moved = now, warned = false;
       // (a line first, 30 s before giving up: a slow path between two sums can be told from a hang in the log, R9)
       if (watch && !warned && now - moved > std::chrono::duration<double>(comm_.timeout_s)) {
         warned = true;

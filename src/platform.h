@@ -11,6 +11,8 @@
 #include <ctime>
 #include <filesystem>
 #include <string>
+#include <chrono>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -242,6 +244,7 @@ class AsyncFile {
 #ifdef _WIN32
     OVERLAPPED& ov = ov_[s];
     ZeroMemory(&ov, sizeof ov);
+    want_[s] = n;
     ov.Offset = (DWORD)off;
     ov.OffsetHigh = (DWORD)(off >> 32);
     ov.hEvent = ev_[s];
@@ -306,7 +309,10 @@ class AsyncFile {
   bool finish(int s) {
 #ifdef _WIN32
     DWORD got = 0;
-    return GetOverlappedResult(h_, &ov_[s], &got, FALSE) != 0;
+    if (!GetOverlappedResult(h_, &ov_[s], &got, FALSE)) return false;
+    if (got == want_[s]) return true;
+    SetLastError(ERROR_HANDLE_EOF);  // (the file ends inside the read: a failure, as on Linux)
+    return false;
 #else
     return ok_[s];
 #endif
@@ -355,6 +361,7 @@ class AsyncFile {
   HANDLE h_ = INVALID_HANDLE_VALUE;
   HANDLE ev_[kMaxSlots] = {};
   OVERLAPPED ov_[kMaxSlots] = {};
+  DWORD want_[kMaxSlots] = {};  // (the bytes each slot's read asked for)
 #else
   int fd_ = -1;
   bool direct_ = false;  // (opened with O_DIRECT: reads at 4 KB-aligned offsets only)
@@ -748,6 +755,44 @@ struct BuildLock {
   HANDLE h_ = INVALID_HANDLE_VALUE;
 #else
   int fd_ = -1;
+#endif
+};
+// An exclusive lock on a file that stays (made when missing), between processes: waits up to wait_ms for another
+// holder, who lets go at the latest when its process ends. held(): false when it did not get it.
+struct FileLock {
+  FileLock(const std::filesystem::path& p, int wait_ms) {
+#ifdef _WIN32
+    h_ = CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                     nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h_ == INVALID_HANDLE_VALUE) return;
+#else
+    fd_ = ::open(p.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+    if (fd_ < 0) return;
+#endif
+    for (int waited = 0; !(held_ = try_lock()) && waited < wait_ms; waited += 5)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  ~FileLock() {  // (closing it lets go)
+#ifdef _WIN32
+    if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
+#else
+    if (fd_ >= 0) ::close(fd_);
+#endif
+  }
+  bool held() const { return held_; }
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+ private:
+  bool held_ = false;
+#ifdef _WIN32
+  HANDLE h_ = INVALID_HANDLE_VALUE;
+  bool try_lock() {
+    OVERLAPPED o{};
+    return LockFileEx(h_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &o) != 0;
+  }
+#else
+  int fd_ = -1;
+  bool try_lock() { return flock(fd_, LOCK_EX | LOCK_NB) == 0; }
 #endif
 };
 // `from` renamed to `to`, an existing `to` replaced: false on failure (last_error() says why)

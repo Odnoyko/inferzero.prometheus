@@ -20,6 +20,8 @@
 # number, in any order, the first the main one; --main-gpu goes first and leaves the list; --gpus N is the count),
 # --think-budget N (8192; -1 no limit), --session-cache-gb N (8; 0 off),
 # --chunk N (default: the server's), --no-auto (not scripts/best-setups.tsv's best measured settings for this PC),
+# --precise-f16 (Qwen4 / Flash Next's precise mode with the f16 KV cache, Flash Next's default; --faster-precise: the
+# int8 one, Qwen4's default since 2026-12-22), --no-opt fn_precise (Qwen4 / Flash Next's fast mode, as serverz --fast),
 # --no-browser, --no-webui (API only, no web UI: /v1/*, /health, /props; for use from other machines behind a reverse
 # proxy (TLS, a key), see USAGE.md; the browser is not opened), --yes (no questions), --log-dir D (the server's log folder, default ~/.inferzero/logs; also ARC_LOG_DIR), --logs (the log's
 # last lines), --model-dirs / --add-model-dir D / --remove-model-dir D (folders searched for .gguf models),
@@ -39,7 +41,8 @@ SERVERZ="$ROOT/bin/serverz"
 
 # ---- the catalog: key|name|repo|GB|disk GB|RAM GB|mtp|files (space-separated)|drafter repo|drafter file|extra repo|extra file|extra into|words
 # (words: the model's, as serverz --list-models "opts" gives them (dense moe moe_std qsa flashnext mtp h8), vision and
-#  dspark (Inkling 2's drafter), for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
+#  dspark (Inkling 2's drafter), dflash (a DFlash2 GGUF in the model's repository and no MTP block: Muse Glimmer),
+#  for the switches; df=NAME: a DFlash2 drafter for it is a cache repository whose name holds NAME and DFlash)
 CATALOG=(
 "4b|Qwen3.5 4B (fastest; MTP, reads images)|unsloth/Qwen3.5-4B-MTP-GGUF|3.7||16|1|Qwen3.5-4B-UD-Q4_K_XL.gguf mmproj-F16.gguf||||||dense mtp h8 vision"
 "9b|Qwen3.5 9B (MTP, reads images)|unsloth/Qwen3.5-9B-MTP-GGUF|7.1||16|1|Qwen3.5-9B-UD-Q4_K_XL.gguf mmproj-F16.gguf||||||dense mtp h8 vision"
@@ -47,6 +50,10 @@ CATALOG=(
 "27b|Qwen3.8 27B (best answers, slowest; MTP, reads images)|ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF|13.1||32|1|Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf mmproj-Qwen3.8-27B-BF16.gguf||||||dense mtp h8 vision df=Qwen3.8-27B"
 "qwen4|Qwen4 35B-A3B (experimental; MTP, reads images)|unsloth/Qwen4-35B-A3B-GGUF|32.9|51|32|1|UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf mmproj-BF16.gguf||||||moe qsa flashnext mtp vision"
 "inkling|Inkling 2 Mini (mixture of experts; text only; drafter)|unsloth/Inkling-2-Mini-GGUF|16.2|31|32|0|Inkling-2-Mini-UD-IQ4_XS.gguf dspark-Inkling-2-Mini-Q8_0.gguf||||||moe dspark"
+"glimmer|Muse Glimmer 1.5 30B (new; drafter, reads images)|unsloth/Muse-Glimmer-1.5-30B-GGUF|20.7||32|1|"\
+"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf "\
+"mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf"\
+"||||||dense dflash vision"
 "flash|Qwen3.8 Flash Next (512 experts on the SSD; reads images)|ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF|84.5|141|32|0|IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf mmproj-Qwen3.8-Flash-Next-f16.gguf|||bartowski/Qwen3.8-Flash-Next-GGUF|mmproj-Qwen3.8-Flash-Next-f16.gguf|IQ3_S|moe qsa flashnext vision df=Qwen3.8-Flash-Next"
 "g12|Gemma 4 12B (reads images; drafter)|google/gemma-4-12B-it-qat-q4_0-gguf|7.4||32|1|gemma-4-12b-it-qat-q4_0.gguf mmproj-gemma-4-12b-it-qat-q4_0.gguf mtp-gemma-4-12B-it.gguf|unsloth/gemma-4-12B-it-qat-GGUF|mtp-gemma-4-12B-it.gguf||||dense mtp vision"
 "g31|Gemma 4 31B (Google's largest dense Gemma; slow; drafter)|google/gemma-4-31B-it-qat-q4_0-gguf|19.1||32|1|gemma-4-31B_q4_0-it.gguf gemma-4-31B-it-mmproj.gguf mtp-gemma-4-31B-it.gguf|unsloth/gemma-4-31B-it-qat-GGUF|mtp-gemma-4-31B-it.gguf||||dense mtp vision"
@@ -142,6 +149,22 @@ run_check() {
     for node in "${nodes[@]}"; do [ -r "$node" ] && [ -w "$node" ] && acc=0; done
     _c $acc "access to the render node (sudo usermod -aG render \$USER, then log in again)"
   fi
+  # (each Intel GPU's kernel driver, from sysfs: told only, nothing is changed. On i915 the engine sends its kernels
+  #  in recorded lists by itself; an A-series card or a Meteor / Arrow Lake iGPU, which xe also runs, gets a note
+  #  with the page that says how to move it: generation measured 2-3x faster on xe, 2026-12-23)
+  local dev drv id
+  for dev in /sys/bus/pci/devices/*; do
+    [ "$(cat "$dev/vendor" 2>/dev/null)" = 0x8086 ] || continue
+    case "$(cat "$dev/class" 2>/dev/null)" in 0x03*) ;; *) continue;; esac
+    drv=$(basename "$(readlink "$dev/driver" 2>/dev/null)" 2>/dev/null); id=$(cat "$dev/device" 2>/dev/null)
+    [ -n "$drv" ] || drv="none"
+    case "$drv:$id" in
+      i915:0x56*|i915:0x7d*)
+        CHECK_LINES+=("  note  GPU ${dev##*/} [${id#0x}] runs on the i915 kernel driver: slower generation than on xe"\
+" (docs/install.md, \"Run the GPU on the xe kernel driver\")");;
+      *) CHECK_LINES+=("  ok    GPU ${dev##*/} [${id#0x}] runs on the $drv kernel driver");;
+    esac
+  done
   local r; r=$(ram_gb)
   # (#99: a 14.3 GiB box with an A380 failed this at 15 GB, so plain ./zero-launcher.sh would not start; a discrete
   #  card holds the 4B / 9B / E4B's weights itself, and 8 GB of RAM is enough for those)
@@ -172,6 +195,18 @@ safe_rel() {  # a repository path that stays inside the snapshot (no .., no abso
   [ "${1:0:1}" != "/" ]
 }
 
+# hf_moved REPO REV FILE: where the repository keeps FILE now, if it is not at its path but exactly one file there has
+# its name (Unsloth moved Muse Glimmer's drafter into a folder, #287); nothing otherwise
+hf_moved() {
+  local tok a=(-sS --fail --max-time 60 -A 'inferzero-launcher') hits
+  tok=$(hf_token)
+  [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
+  hits=$(curl "${a[@]}" "https://huggingface.co/api/models/$1/tree/$2?recursive=true" 2>/dev/null |
+    grep -oE '"path": *"[^"]*"' | sed 's/^"path": *"//; s/"$//' |
+    awk -v n="${3##*/}" '{ l = $0; sub(/.*\//, "", l) } l == n')
+  [ -n "$hits" ] && [ "$(printf '%s\n' "$hits" | wc -l)" -eq 1 ] && safe_rel "$hits" && printf '%s' "$hits"
+}
+
 # hf_get REPO FILE...: downloads into the cache; prints the snapshot folder on the last line
 hf_get() {
   local repo=$1; shift
@@ -188,10 +223,17 @@ hf_get() {
   snap="$(repo_root "$repo")/snapshots/$commit"
   mkdir -p "$snap" "$(repo_root "$repo")/refs" || return 1
   printf '%s' "$commit" > "$(repo_root "$repo")/refs/main"
-  local -A SIZE SHA
+  local -A SIZE SHA AT  # (AT: the file's path in the repository now, hf_moved)
   for f in "$@"; do
     safe_rel "$f" || { err "$f is not a path inside the repository"; return 1; }
     h=$(hf_head "$repo" "$commit" "$f")
+    AT[$f]=$f
+    if [[ "$(printf '%s\n' "$h" | head -1)" == *" 404"* ]]; then
+      AT[$f]=$(hf_moved "$repo" "$commit" "$f")
+      [ -n "${AT[$f]}" ] || { err "$repo has no file $f"; return 1; }
+      err "    $f is at ${AT[$f]} in the repository now"
+      h=$(hf_head "$repo" "$commit" "${AT[$f]}")
+    fi
     size=$(printf '%s\n' "$h" | hdr x-linked-size); [ -n "$size" ] || size=$(printf '%s\n' "$h" | hdr content-length)
     sha=$(printf '%s\n' "$h" | hdr x-linked-etag)
     [ -n "$size" ] || { err "$repo has no file $f"; return 1; }
@@ -237,7 +279,7 @@ hf_get() {
         [ "$have" -gt 0 ] && a+=(-C "$have")
         [[ "${ARC_HF_RATE:-}" =~ ^[0-9]+[KkMmGg]?$ ]] && a+=(--limit-rate "$ARC_HF_RATE")
         [ -n "$tok" ] && a+=(-H "Authorization: Bearer $tok")
-        code=0; curl "${a[@]}" "https://huggingface.co/$repo/resolve/$commit/$f" || code=$?
+        code=0; curl "${a[@]}" "https://huggingface.co/$repo/resolve/$commit/${AT[$f]}" || code=$?
         [ "$code" -eq 0 ] && break
         # (22: --fail's HTTP error, such as a 401 / 404: trying again does not help)
         { [ "$code" -eq 22 ] || [ "$try" -eq 6 ]; } && break
@@ -706,10 +748,16 @@ tui_draft_choices() {  # KEY: off mtp both dflash dspark, the ones this model ha
   local k=$1
   [ -n "${TUI_DCH[$k]+x}" ] && { printf '%s' "${TUI_DCH[$k]}"; return; }
   sw_has "$(m_words "$k")" dspark && { printf 'off dspark'; return; }  # (Inkling 2)
+  sw_has "$(m_words "$k")" dflash && { printf 'off dflash'; return; }  # (Muse Glimmer: a DFlash2 GGUF, no MTP block)
   sw_has "$(m_words "$k")" mtp || { printf 'off'; return; }
   if m_dflash "$k"; then printf 'off mtp both dflash'; else printf 'off mtp'; fi
 }
-tui_draft_default() { local c; c=$(tui_draft_choices "$1"); case "$c" in *both*) printf both;; *dspark*) printf dspark;; *mtp*) printf mtp;; *) printf off;; esac; }
+tui_draft_default() {
+  local c; c=$(tui_draft_choices "$1")
+  case "$c" in
+    *both*) printf both;; *dspark*) printf dspark;; *mtp*) printf mtp;; *dflash*) printf dflash;; *) printf off;;
+  esac
+}
 tui_draft_label() { case "$1" in off) printf 'Off';; mtp) printf 'MTP';; both) printf 'MTP+DF';; dflash) printf 'DFlash2';; dspark) printf 'DSpark';; esac; }
 tui_state() {  # KEY: SW_* for that model with its Drafting
   local k=$1
@@ -1143,6 +1191,8 @@ server_cmd() {  # PATH MTP: fills CMD (the menu's Drafting and Images: SEL_DRAFT
   [ -n "${DSPARK_FILE:-}" ] && ! extra_has --dspark && CMD+=(--dspark "$DSPARK_FILE")
   [ "${SEL_IMG:-1}" = 0 ] && CMD+=(--no-mmproj)
   [ -n "$HOST" ] && CMD+=(--host "$HOST")
+  [ "${FASTER_PRECISE:-0}" = 1 ] && ! extra_has --faster-precise && CMD+=(--faster-precise)
+  [ "${PRECISE_F16:-0}" = 1 ] && ! extra_has --precise-f16 && CMD+=(--precise-f16)
   [ "${API_ONLY:-0}" = 1 ] && ! extra_has --no-webui && CMD+=(--no-webui)
   [ "${GPUS:-0}" -gt 1 ] && CMD+=(--gpus "$GPUS")
   opt_effect
@@ -1449,12 +1499,13 @@ gpu_pick() {  # MAIN_GPU, GPU_LIST, GPUS -> GPUS (the list's count) and GPU_ORDE
   [ -z "$GPU_LIST" ] || GPUS=${#order[@]}
   local IFS=,; GPU_ORDER="${order[*]}"
 }
-usage() { sed -n '2,30p' "$SELF" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
 main() {
   local mode="" arg_model="" arg_dl="" md_add="" md_rm=""
   PORT=8090; HOST=""; GPUS=0; NO_BROWSER=0; API_ONLY=0; YES=0; MTP=0; INSTALL_SERVICE=0; SERVICE_NAME=inferzero
   THINK=8192; SESS_GB=8; CHUNK=""; CTX=""; NO_AUTO=0  # (as zero-server's defaults on Windows: the launcher spec A2 / A3, 2026-11-22)
+  FASTER_PRECISE=0; PRECISE_F16=0
   REPLACE_SERVICE=0; EXTRA=(); DSPARK=auto; DSPARK_FILE=""; BUDGET=""; GPU_ORDER=""; MAIN_GPU=""; GPU_LIST=""
   local opt_args=() a no_saved=0
   opt_load
@@ -1470,6 +1521,8 @@ main() {
       --download) arg_dl=${2:-}; shift; mode=download;;
       --model) arg_model=${2:-}; shift;;
       --mtp) MTP=1;;
+      --faster-precise) FASTER_PRECISE=1;;
+      --precise-f16) PRECISE_F16=1;;
       --dspark) DSPARK=${2:-}; shift;;
       --no-dspark) DSPARK=off;;
       --port) PORT=${2:-}; shift;;
@@ -1564,6 +1617,7 @@ main() {
     say "(./zero-launcher.sh --check lists everything)"
     [ -x "$SERVERZ" ] || return 1
   fi
+  printf '%s\n' "${CHECK_LINES[@]}" | grep '^  note  ' | sed 's/^  note  /note: /' || true
   if [ -n "$arg_model" ]; then
     if m_known "$arg_model"; then
       case "$DSPARK" in auto|off) ;; *) sw_has "$(m_words "$arg_model")" dspark || { err "zero-launcher: --dspark: the DSpark drafter is Inkling 2's; $arg_model is not Inkling 2"; return 2; };; esac

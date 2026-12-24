@@ -108,6 +108,14 @@ The limit (`ARC_GPU_WAIT_S`), as built (2026-11-23; the design above proposed 12
   be an earlier one of the same wait (#125: `moe_route1`, after which the engine waits to read a token's experts,
   named for a hang in any kernel of that layer before it). `ARC_ZE_SYNC_EACH=1` waits after every launch, so the
   name is the kernel that hung (slow; for reproducing a hang only).
+  On a split model the name is shared by all its GPUs' threads, so it can be another GPU's. A split GPU's own wait
+  past its limit names that GPU's last kernel, `GPU 0: its work did not finish within 120 s (the GPU hangs?; the last
+  kernel launched on it: ple_gate)`, and writes it in the hang marker (`zrt::last_k`, kept per thread; #131).
+- **A write past a buffer's end:** `ARC_ZE_GUARD=1` (a test mode, 2026-12-22) gives every buffer a 64 KiB guard zone
+  after its end. After each kernel the host waits and reads the guard zones of the buffers the kernel was given, and a
+  changed byte names the kernel and the buffer (its size, and the file and line that made it). On a GPU with nothing
+  mapped past a buffer such a write is a page fault; on the laptop's iGPU it lands in other memory, and this finds it.
+  Writes only, and slow; run with `ARC_BATCH=0`. It found #131's fault, `ple_gate` on a split model.
 ## 3. `gpu_fatal`: the one way out after a GPU fault
 
 `gpu_fatal(kind, detail)`, in `zero/clrt.h`, used by `ZE_CHECK` (through `ze_fail_hook`, which exists), by `wait_for`'s timeout, and by device-lost results:
@@ -143,6 +151,8 @@ grid=4096x1x1
 local=256x1x1
 pci=0000:00:02.0
 integrated=1
+queued=3
+queued_kernels=attn_prep@17/512,attn_q8@17/512,attn_x8@17/512
 layer=17
 rows=512
 elapsed_s=84.2
@@ -155,6 +165,8 @@ elapsed_s=84.2
   - `bytes=`: that launch's bytes, where its code knows them (`launch_bytes`).
   - `pci=` / `integrated=`: the GPU's PCI address and whether it's an iGPU, read when the device opened (no GPU call after the fault).
   - `elapsed_s=`: seconds since the process started.
+  - `queued=` / `queued_kernels=` (since 2026-12-22): how many kernels were queued on that GPU since its last finished
+    host wait, and the newest 64 of them, oldest first, each `name@layer/rows`. The kernel that hung is among them.
 - **The boot id:** on Linux `/proc/sys/kernel/random/boot_id`. On Windows the boot time (now minus `GetTickCount64`), counted as the same boot within ±2 minutes.
 - **The check:** every program built on `clrt.h` checks the marker when it opens the device, before creating a queue. A marker from this boot means it refuses, exit code 3:
 
@@ -198,6 +210,8 @@ llama.cpp ran on the same card minutes later, while our marker asked for a resta
   `/sys/class/drm/card*/device/tile0/gt0/engines/ccs*/job_timeout_ms` (root can raise it). A kernel that runs longer
   is reset as a hang. A very long prompt chunk on a slow card can reach it; inferzero's own wait limit
   (`ARC_GPU_WAIT_S`) is separate.
+- **A card hidden by `ZE_AFFINITY_MASK`** cannot be probed: the program warns, goes on with its own cards, and the
+  marker stays (`marker_elsewhere`). Without a mask, a card that is no longer there refuses the start.
 - **With several GPUs:** the marker names the card whose wait failed (its `pci=`), so the probe tests that card,
   whichever GPU 0 is.
 

@@ -17,6 +17,7 @@
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <map>
@@ -113,6 +114,33 @@ inline char gpu_name[256] = "";
 //  set by the runtime (zero/clrt.h), which reads what it kept of the last launch: no GPU call)
 inline std::atomic<int> last_layer{-1}, last_rows{0};
 inline std::atomic<uint64_t> last_bytes{0};
+// (the marker's queued= lines, 2026-12-22: the kernels appended to a GPU's list since its last host sync that
+//  finished, the newest kQueued of them with the layer and rows queued then (zero/clrt.h Dev::qk, one note a launch).
+//  kernel= names only the last, and a fault shows at a later wait. A copy of each name: a released kernel leaves no
+//  dangling pointer)
+constexpr int kQueued = 64;
+struct Queued {
+  char name[40];
+  int layer, rows;
+};
+inline void queued_note(Queued& q, const std::string& name) {
+  const size_t n = name.size() < sizeof q.name - 1 ? name.size() : sizeof q.name - 1;
+  memcpy(q.name, name.data(), n);
+  q.name[n] = 0;
+  q.layer = last_layer.load(std::memory_order_relaxed), q.rows = last_rows.load(std::memory_order_relaxed);
+}
+// "queued=N\nqueued_kernels=a@layer/rows,b@...": n notes in all (since the sync), the ring's newest, oldest first
+inline std::string queued_lines(const Queued* qk, uint32_t n) {
+  const uint32_t m = n < (uint32_t)kQueued ? n : (uint32_t)kQueued;
+  std::string r = "queued=" + std::to_string(n) + "\nqueued_kernels=";
+  for (uint32_t i = n - m; i < n; ++i) {
+    const Queued& q = qk[i % kQueued];
+    char e[96];
+    snprintf(e, sizeof e, "%s%.39s@%d/%d", i > n - m ? "," : "", q.name, q.layer, q.rows);
+    r += e;
+  }
+  return r;
+}
 inline std::string (*launch_detail)() = nullptr;  // ("grid=...\nlocal=...\npci=...\nintegrated=0|1" lines, or "")
 inline const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 
@@ -191,6 +219,10 @@ inline bool probe_allowed(const std::map<std::string, std::string>& kv, bool lin
 }
 // the start's verdict after a probe (pure): cleared only where a probe was allowed and passed
 inline bool probe_clears(bool allowed, bool probe_ok) { return allowed && probe_ok; }
+// (the marker's card is not among this process's GPUs: hidden by ZE_AFFINITY_MASK, so this process cannot touch it and
+//  goes on with its own; an A770's marker refused the B580 beside it, 2026-12-24. Without a mask the card is gone from
+//  the computer after its fault: refused as before)
+inline bool marker_elsewhere(bool card_found, const char* mask) { return !card_found && mask && *mask; }
 constexpr bool kLinux =
 #ifdef _WIN32
     false;
@@ -200,15 +232,20 @@ constexpr bool kLinux =
 // a marker the runtime is to probe before refusing (check_marker sets it; zero/clrt.h's ze_start runs the probe on
 // the card pci= names and then calls probe_done)
 inline std::map<std::string, std::string> pending_probe;
+// (#252, MaineTim: the server's log file, left closed while the marker was live (src/server_log.h open_default), opened
+//  once probe_done clears it; returns where the earlier run's log was kept, empty if none. Unset in the other programs)
+inline std::string (*on_marker_cleared)() = nullptr;
 // after the probe: clear the marker with one warning line, or refuse as check_marker would have (code 3)
 // (why: what became of the test, said when it refuses)
 inline void probe_done(bool ok, const char* why = "did not run correctly") {
   std::map<std::string, std::string>& kv = pending_probe;
   if (probe_clears(probe_allowed(kv, kLinux), ok)) {
     plat::remove_file(marker_path());
+    const std::string kept = on_marker_cleared ? on_marker_cleared() : std::string();
     LOG_WRN("inferzero: the GPU (%s) was reset by the driver after %s in %s at %s; a test fill and copy on it ran correctly, "
             "so the marker was cleared\n", kv["pci"].c_str(), kv["kind"] == "lost" ? "a lost device" : "a hang",
             kv["kernel"].c_str(), kv["time"].c_str());
+    if (!kept.empty()) LOG_WRN("inferzero: the log of the run before is kept as %s\n", kept.c_str());
     kv.clear();
     return;
   }
@@ -219,6 +256,16 @@ inline void probe_done(bool ok, const char* why = "did not run correctly") {
   if (!kv["log"].empty()) LOG_ERR("inferzero: the log of that run: %s\n", kv["log"].c_str());
   fflush(stderr);
   _Exit(Hang);
+}
+// the marker names a card this process does not see (marker_elsewhere): a warning, and the marker stays for that card
+inline void probe_skipped() {
+  std::map<std::string, std::string>& kv = pending_probe;
+  LOG_WRN("inferzero: the GPU %s is not one of this process's (ZE_AFFINITY_MASK): going on without it; "
+          "its marker stays\n",
+          kv["pci"].c_str());
+  const std::string kept = on_marker_cleared ? on_marker_cleared() : std::string();
+  if (!kept.empty()) LOG_WRN("inferzero: the log of the run before is kept as %s\n", kept.c_str());
+  kv.clear();
 }
 // Before a program starts the GPU: a marker from this boot ends it with code 3 (ARC_IGNORE_HANG=1: a warning only),
 // but one a probe may decide (probe_allowed: pending_probe set, the runtime probes the card next); one from an older

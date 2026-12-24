@@ -10,6 +10,7 @@
 #include "kind.h"     // (Kind, kind_name, kind_of)
 #include "kind_defaults.h"  // (the per-kind entries: GpuDefaults, defaults_for)
 #include "attn_plan.h"      // (the attention strategy's plan: AttnPlan, plan_attention)
+#include "float_attn.h"     // (the float attention's forms: FloatAttn, plan_float_attn)
 #include "moe_plan.h"       // (the one-token MoE layer's keys: MoePlan, plan_moe)
 #include <atomic>
 #include <cstddef>
@@ -112,7 +113,9 @@ struct GemvParams {
   int pf = 0;           // the reads ahead: 0 none, 1 -DGEMV_DB, 2 -DGEMV_PF, 3 -DGEMV_DEEP (gemv_pf_kind)
   bool head = false;    // the output head: its softcap and argmax in the epilogue (-DSOFTCAP, -DHEAD_AMAX), no split-K
   bool ink_conv = false;  // Inkling 2's attention output: ink_conv1 and its add in the epilogue (-DINK_CONV)
+  bool mroute = false;    // the stacked router: the token's experts chosen in the epilogue (-DMROUTE, moe.cl)
   bool gdn_conv = false;  // a DeltaNet layer's stacked qkvz: gdn_conv and its state update in the epilogue (-DGDN_CONV)
+  bool pair64 = false;    // Q4_K / Q5_K: 64 values a lane, four superblocks a step (-DGEMV_PAIR64, plan_pair64)
 };
 // 2-8 rows' GEMV (gemv_mt / gemv_mt_v)
 struct GemvMtParams {
@@ -164,10 +167,12 @@ struct F32In {
   int tiles_from = 0;    // hc_gemm_f32's tiles from this many rows (0: always; a large value: never)
 };
 struct F32Params {
-  int form = 0;        // 0 gemv_bf16, 1 hc_gemm_f32
+  int form = 0;        // 0 gemv_bf16, 1 hc_gemm_f32, 2 gemm_f32_x (XMX)
   int rt = 1, tt = 1;  // gemv_bf16: rows and tokens a sub-group (-DRT, -DTT)
   int rows = 16;       // hc_gemm_f32: rows a work-group (-DHCF_ROWS, ARC_HCF_ROWS)
   int nb = 1;          // hc_gemm_f32: output columns a work-item (-DHCF_NB, ARC_HCF_NB)
+  int lanes = 16;      // gemm_f32_x: DPAS lanes (-DLN) and tokens a sub-group (-DTM)
+  int tm = 32;
 };
 
 // The f16 strategy's product (design 3.3 `f16_encoder`; zero/gemm/strategies/f16.h), the vision and audio encoders':
@@ -222,16 +227,17 @@ struct ExpertParams {
   bool ink_dn = false;       // ... and its down projection
   bool down_tile = false;    // Inkling's prompt down projection per tile (ARC_INK_DOWN_TILE)
   bool q2gemm = false;       // a two-pass model's chunk through decode + GEMM, both passes on one decode (ARC_MOE_Q2_GEMM)
-  bool q2dn = false;         // ... and its down projection, Q4_K / Q5_K with their mins (gemm.cl 103, ARC_MOE_Q2_DOWN)
+  bool q2dn = false;         // ... and its down projection (ARC_MOE_Q2_DOWN): Q4_K / Q5_K with their mins (gemm.cl 103)
+  bool q2dn_mins = false;    //     where q2dn_mins, else (=2) a type without mins on the plain tile
   bool rgx = false;          // the layer's moe_rg on XMX (ARC_MOE_RG_XMX), where decode + GEMM ran
   int gu_rows = 1;           // the per-tile kernels' rows a sub-group: gate / up (ARC_MOE_GR_GU) ...
   int dn_rows = 4;           // ... and down at this chunk's rows (ARC_MOE_GR_DN one token, _DN_S 2-8 rows, 1 prompts)
   int gu_rl = 1;             // one token: groups of those rows a sub-group takes in turn, gate / up (ARC_MOE_RL_GU) ...
   int dn_rl = 1;             // ... and down (ARC_MOE_RL_DN); the grid that many times smaller (-DGU_RL / -DDN_RL)
   // (a launch over fewer experts than the token's NU, the expert cache's split (ARC_XSPLIT: hits, then misses; or the
-  //  hits alone with ARC_XCPU): gu_rows / gu_rl / dn_rl without the kind's moe_hc_* rows, which measure faster only
-  //  over a whole layer's experts. Switches set by hand win as above; bit for bit either way)
-  int gu_rows_part = 1, gu_rl_part = 1, dn_rl_part = 1;
+  //  hits alone with ARC_XCPU): gu_rows / gu_rl / dn_rl / dn_rows without the kind's moe_hc_* rows, which measure
+  //  faster only over a whole layer's experts. Switches set by hand win as above; bit for bit either way)
+  int gu_rows_part = 1, gu_rl_part = 1, dn_rl_part = 1, dn_rows_part = 4;
   bool dn_qin = false;       // one token: the down kernel quantizes h itself, no moe_quant launch (ARC_MOE_DN_QIN)
   bool asct = false;         // the activation scales transposed first (prompt tiles, ARC_MOE_ASCT)
   bool t1_ahead = false;     // one token: gate / up's loop unrolled, Q4_K / Q5_K on vblock (ARC_MOE_T1_AHEAD)
@@ -251,10 +257,18 @@ struct ExpertParams {
   // that many sub-groups a work-group (ARC_MOE_W8I_WY), where moe_gemm_w8i_ok takes the matrix
   bool w8_inline = false;
   int w8i_wy = 8;
-  // ... and its slab form (gemm.cl -DW8I_SLAB, ARC_MOE_W8_INLINE=2): a superblock at a time, all work-items decoding,
-  // slab_cg column groups a work-group
+  // ... the down projection's sub-groups (w8i_wy for gate / up), and whether the slab route asked for it (ARC_MOE_PLAN
+  // slab: 256 registers, its first launch per form checked against decode_w8 + the tile)
+  int w8i_wy_dn = 8;
   bool slab = false;
-  int slab_cg = 1;
+  // ... into registers, a superblock at a time for w8i_nt tiles (gemm.cl -DW8I_REG, ARC_MOE_XUNPACK, _NT)
+  bool w8i_reg = false;
+  bool w8_inline_own = false;  // (the decoding tile asked for by itself, ARC_MOE_W8_INLINE or the kind: not by w8i_reg)
+  int w8i_nt = 4;
+  // moe_gemm's matrices with one scale a column and a token (moe_one.cl, ARC_MOE_ONE; expert.h moe_one)
+  bool one = false;
+  // moe_gemm's tile reading decode_w8's words once for xgroup tiles (gemm.cl -DW8I_LOAD, ARC_MOE_XGROUP); 0 off
+  int xgroup = 0;
 };
 
 // The planner's pick for one product (design 3.5): the route, the shape class it was chosen for, why, and the route's

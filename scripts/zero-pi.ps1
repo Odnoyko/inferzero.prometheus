@@ -5,8 +5,9 @@
 #
 #   zero-pi                          the running / last model (the first time: choose from the list)
 #   zero-pi --pick                   choose from the list
-#   zero-pi 35b  /  zero-pi -Model swift   a shortcut (27b 35b 35b-s 35b-m 35b-mtp qwen4 inkling flash 9b 4b g12 e4b g26 g31, with -mtp /
-#                                   -vision / -std / -nodf / -df for a variant) or part of a model's name
+#   zero-pi 35b  /  zero-pi -Model swift   a shortcut (27b 35b 35b-s 35b-m 35b-mtp qwen4 inkling glimmer flash 9b 4b
+#                                   g12 e4b g26 g31, with -mtp / -vision / -std / -nodf / -df for a variant) or part of
+#                                   a model's name
 #   zero-pi -c  /  zero-pi -r         continue the last Pi session in this folder / choose one (Pi's options)
 #   zero-pi --think off              no reasoning (fastest answers); also minimal / low (default) / medium / high /
 #                                   xhigh / max
@@ -84,7 +85,7 @@ MODEL
                                  by full name (e.g. ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF); Enter keeps the
                                  model that is already running. Image projectors (mmproj-*) and drafters
                                  (mtp-*) next to a model are loaded with it, not listed.
-  27b 35b 35b-s 35b-m 35b-mtp qwen4 inkling flash 9b 4b g12 e4b g26 g31
+  27b 35b 35b-s 35b-m 35b-mtp qwen4 inkling glimmer flash 9b 4b g12 e4b g26 g31
                                  shortcuts, as the first argument: Qwen3.8 27B; Qwen3.6 35B-A3B (35b: UD-IQ4_XS
                                  from Unsloth's MTP repository, or UD-Q3_K_M / the GSQ file when that is the one
                                  downloaded; 35b-m: the same as 35b; 35b-s: UD-Q3_K_S, longer context; 35b-mtp:
@@ -92,13 +93,14 @@ MODEL
                                  inkling: Inkling 2 Mini (text only); flash: Qwen3.8 Flash Next; Qwen3.5 9B / 4B;
                                  Gemma 4 12B / E4B / 26B-A4B (g26: mixture of experts on the SSD, reads images) /
                                  31B (g31: Google's largest dense Gemma, slow, with its drafter)
-  <id or shortcut>-fast / -full / -precise-prompt   an option's variant of a model (Flash Next's fast mode, full
+  <id or shortcut>-fast / -full / -precise-prompt   an option's variant of a model (Qwen4 / Flash Next's fast mode, full
                                  attention; more precise prompt reading where H8 runs), as zero-server --list shows
   <shortcut>-mtp / -vision / -std  a variant of the same file: MTP without images, images without MTP, neither
                                  (e.g. 9b-std: the most context, 27b-std, 35b-mtp-std). A shortcut must come
                                  before Pi's options and message; any model's id from --pick works too.
   <shortcut>-nodf / -df          a model with a DFlash2 drafter (27b, 35b): drafts with the MTP block only /
-                                 DFlash2 only (default: both, picked per step), e.g. 35b-nodf
+                                 DFlash2 only (default: both, picked per step), e.g. 35b-nodf; qwen4-df when its
+                                 DFlash2 drafter is in the cache (qwen4 itself drafts with its MTP block)
   -Model <text>                  the model whose id, name or file contains <text>, or a path to a .gguf file.
                                  Also --model <text> (or inferzero/<id>, as in Pi), --zero-model, --model-name.
 
@@ -151,14 +153,16 @@ LAUNCHER OPTIONS
   --npu on|off, -Npu             the NPU (Intel AI Boost) computes part of each prompt chunk next to the GPU
                                  (Qwen3.8 27B +15 %, Gemma 4 12B +10 %; other models stay off). Kept when you switch
                                  models (/model, zero-pi on another model) and on a restart; off after zero-server stop
-  --fast, -Fast                  Qwen3.8 Flash Next's fast mode: prompts about 1.7x as fast, less exact (KL on
-                                 markdown 0.0033 -> 0.0415); its default is the precise mode. Kept like --npu
-                                 (--precise: back to precise; --no-precise: --fast)
-  --gpus <N>, -Gpus              one model split over N GPUs (1-64; tensor parallel: Qwen3.5 / 3.6 / 3.8, Flash
-                                 Next, DeepSeek-V4.1; by layers, zero-server -Opt split_layer: Qwen dense and the
-                                 35B-A3B only; Gemma 4 on neither; a split has no DFlash2 drafting or saved
-                                 conversations yet, and MTP on the tensor split only; docs/multi-gpu.md). Not
-                                 given: a running split server keeps its GPUs
+  --fast, -Fast                  Qwen4 / Qwen3.8 Flash Next's fast mode: prompts about 1.7x as fast, less exact (KL
+                                 on Flash Next's markdown 0.0033 -> 0.0415); its default is the precise mode. Kept like
+                                 --npu (--precise: back to precise; --no-precise: --fast)
+  --precise-f16, -PreciseF16     Qwen4 / Flash Next's precise mode with the f16 KV cache (Flash Next's default;
+                                 Qwen4's is the int8 one since 2026-12-22). Kept like --fast; --precise goes back
+  --gpus <N>, -Gpus              one model split over N GPUs (1-64; tensor parallel: Qwen3.5 / 3.6 / 3.8, Qwen4,
+                                 Flash Next, Inkling 2, DeepSeek-V4.1; by layers, zero-server -Opt split_layer: Qwen
+                                 dense, the 35B-A3B, Qwen4, Flash Next and Inkling 2; Gemma 4 on neither; a split has
+                                 no DFlash2 drafting or saved conversations yet; MTP works on both splits;
+                                 docs/multi-gpu.md). Not given: a running split server keeps its GPUs
   --port <N>, -Port              the server's port (default 8090): zero-server's -Port, and Pi's model list points there
   --whisper auto|on|off|<folder>, --asr auto|off|<file>, --whisper-device gpu|npu, --whisper-max-minutes <N>
   (also -Whisper ...)            speech to text, passed to zero-server as its -Whisper, -Asr, -WhisperDevice and
@@ -202,12 +206,14 @@ SERVER COMMANDS (zero-server)
   zero-server list                the models on this PC (id, shortcut, size, auto context); -Json for scripts
   zero-server logs [-Follow]      the server's log      zero-server doctor   a check to paste into a GitHub issue
   zero-server version [-Check]    this package, and whether a newer one is out
-  zero-server pull <keys>         download models (4b 9b 35b 27b qwen4 inkling flash g12 g31 e4b asr whisper; pull alone lists them)
+  zero-server pull <keys>         download models (4b 9b 35b 27b qwen4 inkling glimmer flash g12 g31 e4b asr whisper;
+                                  pull alone lists them)
   zero-server presets             saved option sets; save-preset -Preset <name> [options]; start -Preset <name>
   zero-server start ... -DryRun   check the options, print the serverz.exe command and a GPU memory estimate
   zero-server help [options|writing|errors|all]   its own help; its options:
     -Model <shortcut|text|path>  -Ctx <N|auto>  -Chunk <N>  -SessionCacheGb <N>  -NoMtp  -Vision on|off  -NoStream
-    -Slots <N>  -Npu on|off  -Fast / -Precise  -Whisper auto|on|off|<folder>  -WhisperDevice gpu|npu  -Asr auto|off|<file>
+    -Slots <N>  -Npu on|off  -Fast / -Precise  -PreciseF16  -Whisper auto|on|off|<folder>  -WhisperDevice gpu|npu
+    -Asr auto|off|<file>
     -WhisperMaxMinutes <N>  (speech to text: Qwen3-ASR by default, Whisper large-v3, Gemma 4 E4B; for the web
     UI's Transcripts / Meetings tabs, voice messages and /v1/audio/transcriptions; kept until stop)
     -Port <N> (default 8090)  -MtpDrafts <2..7>  -ThinkBudget <N>  -ImageMinTokens / -ImageMaxTokens <N>
@@ -226,8 +232,8 @@ bin\serverz.exe --help all)
   -c, --ctx <N|auto>             context                 --chunk <N>         prompt chunk size
   --alias <name>                 model id in the API     --mtp               speculative decoding
   --mtp-drafts <N>               drafts per step (default: Qwen 27B-class 7, on discrete cards 4 (Alchemist, B60 /
-                                 B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B and Flash Next 3;
-                                 9B 2; Gemma 4's drafter 3)
+                                 B65 / B580) or 3 (B70 and others); 7 with DFlash2; Qwen MoE 5; 4B, Qwen4 and Flash
+                                 Next 3; 9B 2; Gemma 4's drafter 3)
   --mtp-model <file>             an MTP head in a .gguf of its own (Flash Next's mtp-*.gguf; implies --mtp)
   --draft auto|mtp|dflash        with a DFlash2 drafter: both (auto), the MTP block only, DFlash2 only (the
                                  -nodf / -df variants)
@@ -241,7 +247,9 @@ bin\serverz.exe --help all)
   --host <addr>                  listen address (default 127.0.0.1)
   --attn-f32                     f32 attention (tests)   --budget <GB>       keep decoded weights resident up to GB
   --slots <N>                    hold N conversations at once, taking turns step by step
-  --gpus <N>                     one model split over N GPUs (Qwen3.5 / 3.6 / 3.8, Flash Next, DeepSeek-V4.1)
+  --gpus <N>                     one model split over N GPUs (Qwen3.5 / 3.6 / 3.8, Qwen4, Flash Next, Inkling 2,
+                                 DeepSeek-V4.1)
+  --fast / --precise-f16         Qwen4 / Flash Next's fast mode / their precise mode with the f16 KV cache
   --npu on|off|force             the NPU next to the GPU for prompt chunks (on: 27B, Gemma 4 12B; force: all)
   --whisper auto|on|<dir>|off    speech to text (Whisper large-v3; turbo when large-v3 is not cached; <dir>: the
                                  folder that holds model.bin)
@@ -356,6 +364,7 @@ shortens a long conversation (the details it drops are gone for the model).
   elseif ($a -in "--gpus", "-Gpus") { $gpus = [int](Need-Number $a (Need-Value $args $i $a "1..64") "1..64"); $i++ }  # (one model over N GPUs)
   elseif ($a -in "--precise", "-Precise") { $precise = "on" }  # (Flash Next's precise mode, its default; kept by zero-server)
   elseif ($a -in "--fast", "-Fast", "--no-precise", "-NoPrecise") { $precise = "off" }  # (its fast mode)
+  elseif ($a -in "--precise-f16", "-PreciseF16") { $precise = "f16" }  # (their precise mode with the f16 KV cache)
   elseif ($a -in "--npu", "-Npu") { $npu = Need-Value $args $i $a "on or off"; $i++ }  # (the NPU next to the GPU; zero-server checks it)
   # speech to text, passed to zero-server (which checks the values and paths): before, these went to Pi
   elseif ($a -in "--whisper", "-Whisper") { $whisper = Need-Value $args $i $a "auto, on, off, or the folder that holds model.bin"; $i++ }
@@ -392,6 +401,7 @@ if ($port -gt 0) { $sessArg.Port = $port }  # (the server on that port; Pi's mod
 if ($gpus -gt 0) { $sessArg.Gpus = $gpus }  # (only when given: a running split server keeps its GPUs)
 if ($npu) { $sessArg.Npu = $npu }  # (not given: a running server keeps its setting, also on another model)
 if ($precise -eq "on") { $sessArg.Precise = $true } elseif ($precise -eq "off") { $sessArg.Fast = $true }
+elseif ($precise -eq "f16") { $sessArg.PreciseF16 = $true }
 if ($whisper) { $sessArg.Whisper = $whisper }  # (not given: a running server keeps its speech setting)
 if ($asr) { $sessArg.Asr = $asr }
 if ($whDev) { $sessArg.WhisperDevice = $whDev }

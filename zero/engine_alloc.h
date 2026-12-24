@@ -75,7 +75,7 @@
       return m;
     };
     if (share) {
-      const size_t S = M * hp.n_expert_used, hb = S * hp.n_ff_exp_pad * 4, yb = S * hp.n_embd * 4;
+      const size_t S = M * hp.n_expert_used, hb = S * hp.n_ff_exp_pad * 4, yb = S * hp.exp_embd() * 4;
       cl_mem a = buf(std::max(z_bytes, hb));
       z_ = sub(a, 0, z_bytes);
       mh_ = sub(a, 0, hb);
@@ -150,22 +150,26 @@
       minv_ = buf(S * 4);
       if (!share) {
         mh_ = buf(S * F * 4);
-        my_ = buf(S * hp.n_embd * 4);
+        my_ = buf(S * hp.exp_embd() * 4);
       }
       mhq_ = buf(S * F * (q2_ ? 2 : 1));
       mhsc_ = buf(S * (F / 32) * 4 * (q2_ ? 2 : 1));
       if (q2_) {  // (two-pass mode: the down input's residual at these offsets; the up projection apart from the gate)
         q2m_hq_ = S * F;
         q2m_sc_ = S * (F / 32) * 4;
-        mh2_ = buf(S * F * 4);
+        mh2_ = buf(hp.expert_gate() ? S * F * 4 : 64);
         // (the per-16 sums of ARC_MOE_Q2_DOWN, S x F / 8 bytes: 4 MiB at 4,096-token chunks of 8 experts and F 512;
         //  only where that path can run, the switch or the kind's default on: no VRAM for it otherwise)
         const char* q2dn_e = getenv("ARC_MOE_Q2_DOWN");
-        if (q2dn_e ? atoi(q2dn_e) != 0 : gemm_defaults().moe_q2_down) msum_ = buf(S * (F / 16) * 2 * 2);
+        // (the mins' form only: ARC_MOE_Q2_DOWN's bit 1, =1 or =3; a value out of 1-3 as =1, as expert.h reads it)
+        const int q2dn_m = q2dn_e ? (atoi(q2dn_e) >= 1 && atoi(q2dn_e) <= 3 ? atoi(q2dn_e) : atoi(q2dn_e) != 0)
+                                  : gemm_defaults().moe_q2_down;
+        if (q2dn_m & 1) msum_ = buf(S * (F / 16) * 2 * 2);
       }
       // (the shared expert's output; Inkling 2 has none and sums its experts into ink_mo_ (engine_moe.h): 64 bytes,
       //  not ~9 KB a chunk token, 2026-12-02)
-      msh_ = buf(hp.inkling ? 64 : M * hp.n_embd * 4);
+      msh_ = buf(hp.inkling || hp.n_embd_exp > 0 ? 64 : M * hp.n_embd * 4);  // (and latent experts': into lat_)
+      if (hp.n_embd_exp > 0) lat_ = buf(M * hp.n_embd_exp * 4);
       if (hp.gemma) {  // (Gemma 4 experts: msh_ stays zero; the dense FFN's normed output; the experts' sum)
         fill(msh_, M * hp.n_embd * 4);
         gmlp_ = buf(M * hp.n_embd * 4);
@@ -183,11 +187,18 @@
         static const int g_env = getenv("ARC_MOE_G") ? atoi(getenv("ARC_MOE_G")) : 64;
         moe_group_ = std::clamp(g_env, 1, (int)NE);
         while (NE % moe_group_) --moe_group_;
-        const size_t G = moe_group_, rows = std::max(F, (size_t)hp.n_embd);
-        moe_wq_ = buf(G * F * hp.n_embd);
+        const size_t G = moe_group_, E_exp = hp.exp_embd(), rows = std::max(F, E_exp);
+        moe_wq_ = buf(G * F * E_exp);
         // (ARC_INK_MOE_GEMM's NVFP4 in the Q8_16 form: 16 header words a row and superblock, not 10)
         const size_t hw = ink_moe_gemm_on() && hp.inkling ? 16 : 10;
-        moe_wh_ = buf(w8_bytes_h((int)(G * rows), (int)(F * hp.n_embd / rows)) / 10 * hw);
+        moe_wh_ = buf(w8_bytes_h((int)(G * rows), (int)(F * E_exp / rows)) / 10 * hw);
+        if (moe_one_asked()) {  // (ARC_MOE_ONE's activation rows: a chunk's inputs or its slots', two passes' both)
+          const size_t rows1 = std::max((size_t)M, (size_t)S), bytes1 = std::max((size_t)M * E_exp, (size_t)S * F);
+          moe1_r2_ = bytes1;
+          moe1_aq_ = buf(bytes1 * (q2_ ? 2 : 1));
+          moe1_sc_ = buf(rows1 * 4);
+          if (moe_one_res()) moe1_wr_ = buf(G * F * E_exp / 2);  // (4 bits a value)
+        }
         if (moe_gemm_pad_on() && !opt.dry) {
           static std::once_flag said;
           std::call_once(said, [] {
@@ -240,6 +251,7 @@
         stage_q_[r] = buf(stage_have_q_[r] = stage_need_q_[r]);
         stage_h_[r] = buf(stage_have_h_[r] = stage_need_h_[r]);
       }
+    h8_w2_reserve();  // (ARC_H8_W2's residual planes: zero/engine_h8.h)
     if (hp.ds41) alloc_ds41();
     if (hp.inkling) alloc_inkling();
     // (DeepSeek-V4.1: with ARC_DS_LM only, zero/engine_ds41.h; not Inkling; lm_late: once the cache's size is known)

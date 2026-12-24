@@ -21,13 +21,57 @@
     }
     return n;
   }
+  // (ARC_FN_PRECISE's mode, -1 unset; ARC_KV8_PRECISE where it is unset: fn_mode, engine_load.h. "on", serverz
+  //  --precise's: kFnPreciseOwn, precise with the K/V cache the model takes by default)
+  static constexpr int kFnPreciseOwn = 3;
+  static int fn_mode_env() {
+    static const int m = [] {
+      if (const char* e = getenv("ARC_FN_PRECISE")) {
+        if (!strcmp(e, "on")) return kFnPreciseOwn;
+        const int v = atoi(e);
+        return v == 0 ? 0 : v == 2 ? 2 : 1;
+      }
+      if (const char* k = getenv("ARC_KV8_PRECISE")) return atoi(k) != 0 ? 2 : 1;
+      return -1;
+    }();
+    return m;
+  }
+  // ARC_FN_QWEN4=1 (opt-in, 2026-12-24, the user: "Implement Qwen4 changes to QFN"): Flash Next takes what was held to
+  // Qwen4 until its KL is measured: the int8 K/V cache as precise mode's own default (fn_mode; ARC_FN_PRECISE=2 gives
+  // it without this switch too), and the GPU kind's defaults: hc_cnorm (bit for bit); with other logits gdn_ahead in
+  // every mode, h8_dense and qfx in the fast mode, precise_one's dense products in two planes (h8p_precise,
+  // ARC_H8_W2=2) in the precise ones; and a DFlash2 drafter's learned mix of the streams (dfl_mixed). Each one's own
+  // switch still wins. Not ARC_MOE_ONE, which does not take experts padded to 768 rows, nor the 4,096-token chunks of
+  // small cards (its larger experts need the cache), nor the image encoder's XMX forms (Flash Next magnifies the
+  // encoder's rounding)
+  static bool fn_qwen4_env() {
+    static const bool on = getenv("ARC_FN_QWEN4") && atoi(getenv("ARC_FN_QWEN4")) != 0;
+    return on;
+  }
+  bool q4_forms() const { return hp.qwen4 || (hp.hc && fn_qwen4_env()); }
+  // (precise mode with the int8 K/V cache, Qwen4 and Flash Next: ARC_FN_PRECISE=2, Qwen4's default since 2026-12-22,
+  //  Flash Next's when asked for or with ARC_FN_QWEN4=1; not with ARC_FN_KV16, and kv8_precise_on not with
+  //  --attn-f32 either)
+  bool kv8_hc() const { return hp.hc && fn_mode() == 2 && !fn_kv16(); }
+  bool kv8_precise_on() const { return kv8_hc() && opt.attn_int8; }
+  // int8 attention scale blocks per row: Gemma 4's rings and the precise KV8 cache use one per 64 dims; other Qwen
+  // int8 caches keep one a row
+  int kv8_sb(int hd) const {
+    return hp.swa_rings ? hd / 64 : (kv8_precise_on() ? 4 : 1);
+  }
+  // KV8 decode: the last 128 tokens' K/V stay in f16 in a ring of 1024 rows per kv head (single-slot only;
+  // multiple conversation slots keep int8 only, slots added after the load too: the ring is not a slot's state, and
+  // two conversations shared it; runz --slots-check, 2026-12-22)
+  int kv8_win() const { return kv8_precise_on() && opt.slots <= 1 && !kv8_win_off_ ? 128 : 0; }
+  bool kv8_win_off_ = false;  // (add_slots: more than one slot)
+  int kv8_ring() const { return kv8_win() > 0 ? 1024 : 0; }
   // KV cache bytes of the MTP block's attention layer (allocated with the block)
   // Qwen KV bytes per position and kv head: K and V int8 + their scales
   size_t kv_pos_bytes() const {
     if (!opt.attn_int8) return 4 * (size_t)hp.head_dim;  // (--attn-f32: f16 K and V rows, load_attn's kc / vc)
     if (hp.qwen3) return (size_t)(kc_bytes() + 2) * hp.head_dim;  // (Qwen3 dense: f16 (or f32) K and f16 V rows only)
     if (kv_v4r()) return (size_t)hp.head_dim + hp.head_dim / 2 + 8;  // (ARC_KV_V4R: V in 4 bits, load_attn)
-    return 2 * (size_t)hp.head_dim + 8;
+    return 2 * (size_t)hp.head_dim + 2 * (size_t)kv8_sb(hp.head_dim) * 4;
   }
   size_t mtp_kv_bytes(int c) const {
     c = (c + 15) / 16 * 16;
@@ -89,6 +133,8 @@
       for (const Layer& L : layers_)
         if (!hp.recurrent(L.il) && !tp_att_idle_) ++nl, rows += (size_t)att_cap(L.att, c);
       n += rows * hp.n_head_kv * kv_pos_bytes() + nl * v4w_bytes();  // (+ ARC_KV_V4R_WIN's window)
+      // (a tensor split's MTP block, on GPU 0, keeps the whole model's kv-heads; the layers hold this shard's)
+      if (mtp_block_ && mtp_g_nkv_ > hp.n_head_kv) n += (size_t)c * (mtp_g_nkv_ - hp.n_head_kv) * kv_pos_bytes();
       n += (size_t)stage_qsa_count() * qsa_blocks(c) * hp.qsa_dim * 4;  // QSA pooled keys
     }
     return n;
@@ -322,8 +368,15 @@
   // The first position rewind() accepts (swa_rings): the sliding-window rings must still hold the n_swa positions before it.
   int rewind_floor() const {
     if (att_rings()) return att_floor();  // (the shared attention's rings, engine_rings.h)
-    return hp.swa_rings ? std::max({0, written_hi_ - swa_cap_ + hp.n_swa, swa_lo_ > 0 ? swa_lo_ + hp.n_swa : 0}) : 0;
+    if (!hp.swa_rings) return 0;
+    const int full = written_hi_ > swa_cap_ ? written_hi_ - swa_cap_ + hp.n_swa : 0;  // (nothing overwritten: 0)
+    return std::max(full, swa_lo_ > 0 ? swa_lo_ + hp.n_swa : 0);
   }
+  // The first position the sliding layers read for a query at P, and whether the rings have lost it. A window that
+  // reaches before position 0 starts at 0: counted from P - n_swa until 2026-12-23, so a rewind below n_swa was
+  // refused while every slot was still there (the 12B with a context under its 7,168-row ring: every one)
+  int swa_window_lo(int P) const { return std::max(0, P - hp.n_swa); }
+  bool swa_window_gone(int P) const { return written_hi_ - swa_cap_ > swa_window_lo(P); }
 
   // A recurrent-state snapshot kept in host memory (no GPU memory): the server takes it where every conversation
   // of a client shares the prompt (the end of the system prompt), so a new conversation resumes there.
@@ -361,6 +414,7 @@
     if (hp.ds41) {
       ds_load(hsnap_.ds, hsnap_.dsh);
       pos = hsnap_.pos;
+      kv8_ring_from_ = pos;
       return true;
     }
     // (the shared attention's rings: the window the snapshot copied, put back by position; without a copy (the rings
@@ -376,8 +430,10 @@
     if (has_mtp) {
       write_buf(hlast_, hsnap_.h);
       pend_toks_.clear();
+      mtp_tier_.reset();
     }
     pos = hsnap_.pos;
+    kv8_ring_from_ = pos;  // (the f16 ring is not snapshotted: restored keys read from int8)
     // verify() embeds directly, without forward()'s PLE predecessor refresh.
     // The restored convolution state owns the history for this checkpoint.
     if (has_ple()) ple_sync();
@@ -480,6 +536,7 @@
     dfl_wait_ = 0;
     dfl_gap_ = 8;
     dfl_probe_ = false;
+    mtp_tier_.reset();
   }
   int bound_slot() const { return slot_; }
   static constexpr int kMaxSlots = 8;
@@ -521,6 +578,9 @@
       LOG_WRN("Inkling 2: conversation slots are not supported yet; one slot\n");
       return;
     }
+    // (the decode attention's f16 window off from here: its kernels are built with it at their first use, after this
+    //  in runz; attn_prep, built at load, still writes the ring, which nothing reads then)
+    kv8_win_off_ = true;
     std::set<cl_mem> seen;
     auto add = [&](cl_mem& f) {
       if (f && seen.insert(f).second) roles_.push_back(&f);
@@ -637,7 +697,7 @@
     const int Mp = 16;
     if (pp_first()) embed(toks.data(), B, Mp);
     else {
-      pp_load(0, B, Mp, x_);  // (a layer split's later stage: the stage before's rows, zero/mgpu/engine_pp.h)
+      pp_enter(toks.data(), 0, B, Mp);  // (a layer split's later stage: the stage before's rows, zero/mgpu/engine_pp.h)
       if (has_ple()) ple_embed(toks.data(), B);
     }
     // (DFlash2: every row's features go to the first accumulator; each slot's ring takes its row below)
@@ -695,6 +755,7 @@
       SlotHost& h = slot_host_[q.slot];
       h.pos = q.pos + 1;
       h.att_hi = std::max(h.att_hi, h.pos);
+      note_mtp_vocab_tokens(&toks[q.row], 1, h.mtp_tier);
     }
     dfl_cap_lo_ = dfl_cap_end_ = 0;
     guard.parked = false;
@@ -703,6 +764,11 @@
     return batch_logits_host_;
   }
   int batch_rows() const { return batch_rows_; }
+  // the rows of a batched verification (verify_batch), every slot's token and drafts together: at most 8, the many-row
+  // GEMV's, so each slot's rows equal its verify() alone bit for bit. Past 8 the products take the prompt tile and
+  // the answers changed with the number of conversations (two DFlash2 slots, 16 rows, until 2026-12-21; the user's
+  // rule via the Researcher: batched equals alone). Plain batched steps (forward_batch) keep batch_rows()
+  int batch_verify_rows() const { return std::min(batch_rows_, 8); }
   // (tests of the error paths: the fail_after-th verification or batched pass from now throws after its layers have
   //  written their state; 0 = never. The server sets it from ARC_FAIL_PASS)
   long fail_after = 0;
@@ -746,13 +812,17 @@
  public:
   // verify() for several slots in one pass: rows[b] = {token, drafts...} of slot slots[b] (drafts from mtp_draft in
   // that slot). Returns the logits rows of every slot one after the other; then each slot settles its own with
-  // verify_done() (bound to it, in any order, other slots' passes may run in between). At most batch_rows() rows
-  // (8 or fewer keep the single-token kernels: the rows bit-identical to verify() of each slot alone).
+  // verify_done() (bound to it, in any order, other slots' passes may run in between). At most batch_verify_rows()
+  // rows (8 or fewer keep the single-token kernels: the rows bit-identical to verify() of each slot alone).
   const std::vector<float>& verify_batch(const std::vector<int>& slots, const std::vector<std::vector<int>>& rows) {
     const int B = (int)slots.size();
     int R = 0;
     for (const auto& r : rows) R += (int)r.size();
-    if (!batch_verify_ok() || B < 1 || B != (int)rows.size() || R > batch_rows_ || (dfl_ && R > dfl_vrows_rows_))
+    // (a tensor split: every shard's pass at once, as verify(); the other shards hold no MTP block, so only shard 0
+    //  asks batch_verify_ok)
+    TP_MIRROR_ROWS(verify_batch(slots, rows), TpMirror::kBatch, R);
+    if ((opt.tp_rank > 0 ? !batch_ok() : !batch_verify_ok()) || B < 1 || B != (int)rows.size() ||
+        R > batch_verify_rows() || (dfl_ && R > dfl_vrows_rows_))
       throw std::runtime_error("verify_batch: not for this model or too many rows");
     std::vector<int> n(B);
     for (int b = 0; b < B; ++b) {
@@ -800,14 +870,14 @@
       if (mtp_block_ && hp.hc) {  // (Flash Next's MTP head reads the rows' residual streams, QUEUE F34)
         const size_t W4 = mtp_hw() * 4;
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, x_, hver_, (size_t)q.row * W4, 0, (size_t)q.n * W4, 0, nullptr, nullptr));
-      } else {
+      } else if (hver_) {  // (a tensor split's other shards hold no MTP block: none kept)
         float eps = hp.eps;
         int E = hp.n_embd, M = Mp, nn = q.n, r0 = q.row, wh = 1, a32 = 1;
         set_args(k_rmsnorm_, 0, x_, r0, out_norm_, E, M, nn, eps, aq_, asc_, absum_, hver_, wh, a32);
         size_t gws[2] = {256, (size_t)q.n}, lws[2] = {256, 1};
         run("rmsnorm_quant", k_rmsnorm_, 2, gws, lws);
       }
-      if (dfl_)
+      if (dfl_ && !dfl_acc_.empty())  // (a tensor split's other shards hold no accumulator)
         CL_CHECK(clEnqueueCopyBuffer(cl_.queue, dfl_acc_[0], dfl_vrows_, (size_t)q.row * E4, 0, (size_t)q.n * E4, 0, nullptr, nullptr));
     }
     std::vector<std::vector<int>> pend(B);  // (allocated before any slot changes: the commit below cannot throw)
@@ -849,6 +919,7 @@
     h.dfl_probe = dfl_probe_;
     h.dfl_used = dfl_used_;
     h.vrows = vrows_;
+    h.mtp_tier = mtp_tier_;
     h.last_drafts = std::move(last_drafts_);
     for (size_t i = 0; i < roles_.size(); ++i) slot_ptrs_[slot_][i] = (*roles_[i])->ptr;
   }
@@ -875,6 +946,7 @@
     dfl_probe_ = g.dfl_probe;
     dfl_used_ = g.dfl_used;
     vrows_ = g.vrows;
+    mtp_tier_ = g.mtp_tier;
     last_drafts_ = std::move(g.last_drafts);
     point_to(s);
     attn_in_ready_ = ffn_in_ready_ = false;

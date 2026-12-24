@@ -17,7 +17,7 @@ struct ModelInfo {
   // vision / mtp: what this entry loads. A file with an MTP block or drafter and / or an image projector is listed
   // once per combination (expand_variants): the full one under the file's id, the others with -mtp (MTP, no
   // vision), -vision (vision, no MTP) and -std (neither). base: the file's id; tags: "MTP + vision", ...
-  bool supported = false, vision = false, mtp = false;
+  bool supported = false, vision = false, mtp = false, dflash_only = false;
   bool moe = false;  // routed experts (inferzero streams them from the SSD)
   bool audio = false;  // the image projector also holds a Gemma 4 audio encoder (loaded with it: vision variants only)
   bool flashnext = false, qsa = false;  // (Qwen3.8 Flash Next; a trained QSA attention indexer: the catalog's applies words)
@@ -47,6 +47,30 @@ static bool same_file(const std::string& a, const std::string& b) {
 }
 // (defined below) the auto context of a model file with / without its MTP block and image encoders
 static int auto_ctx_tokens(const std::string& model, bool mtp, bool vision);
+// A GGUF model file's base name, lowercase: the name without .gguf, a split's -0000N-of-0000M and the quant from its
+// first quant word on (Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf: muse-glimmer-1.5-30b); empty when under 4 letters
+static std::string gguf_base_name(const std::string& file) {
+  std::string n = lower_ascii(file);
+  if (n.size() > 5 && n.compare(n.size() - 5, 5, ".gguf") == 0) n.resize(n.size() - 5);
+  const size_t of = n.find("-of-");
+  if (of != std::string::npos && of >= 6 && n[of - 6] == '-') n.resize(of - 6);
+  auto quant = [](const std::string& w) {
+    if (w == "ud" || w == "bf16" || w == "f16" || w == "f32" || w == "mxfp4" || w == "nvfp4") return true;
+    const size_t i = w.rfind("iq", 0) == 0 ? 2 : w.rfind("q", 0) == 0 ? 1 : std::string::npos;
+    return i != std::string::npos && i < w.size() && w[i] >= '0' && w[i] <= '9';
+  };
+  size_t at = 0;
+  while (at < n.size()) {
+    const size_t e = std::min(n.find('-', at), n.size());
+    if (at > 0 && quant(n.substr(at, e - at))) {
+      n.resize(at - 1);
+      break;
+    }
+    at = e + 1;
+  }
+  return n.size() >= 4 ? n : std::string();
+}
+
 // (defined below) a DFlash2 drafter for the file; on_request: one the default choice of drafter leaves out
 static std::string find_dflash(const std::string& model, bool* on_request = nullptr);
 
@@ -206,7 +230,8 @@ static std::vector<std::filesystem::path> model_mmprojs(const std::filesystem::p
     if (f.size() < 5 || f.compare(f.size() - 5, 5, ".gguf") != 0) continue;
     if (f.find("mmproj") != std::string::npos) {
       mm.push_back(p);
-    } else if (f.rfind("mtp-", 0) != 0) {  // (a model: a split one counted once, by its first part)
+    } else if (f.rfind("mtp-", 0) != 0 && f.rfind("dflash-", 0) != 0) {
+      // (a model, not a drafter (mtp-*, dflash-*): a split one counted once, by its first part)
       // (a part is "-NNNNN-of-NNNNN.gguf" at the end: "Mixture-of-Experts-Q4_K_M.gguf" is a model; as zero-server's pack)
       const auto dig = [&](size_t a, size_t n) {
         for (size_t i = a; i < a + n; ++i) if (f[i] < '0' || f[i] > '9') return false;
@@ -284,6 +309,12 @@ static const char* qwen4_note() {
   return "Qwen4-35B-A3B: experimental (today's Flash Next path; the shared GEMM layer's faster version comes later)";
 }
 
+// Muse Glimmer's, in the same places
+static const char* glimmer_note() {
+  return "Muse Glimmer 1.5: new (checked on the laptop: KL, splits, vision, its DFlash2 drafter; not yet on owners' "
+         "cards)";
+}
+
 // DeepSeek-V4.1's, in the same places
 static const char* ds41_note() {
   return "DeepSeek-V4.1: experimental (its chat format has only run on a tiny test model so far)";
@@ -305,8 +336,10 @@ static std::vector<ModelInfo> scan_models() {
   auto lower = [](std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; };
   auto is_model = [&](const fs::path& p) {
     const std::string f = lower(p.filename().string());
-    // (projectors: mmproj-*.gguf, or *-mmproj.gguf as Google names them)
-    if (p.extension() != ".gguf" || f.find("mmproj") != std::string::npos || f.rfind("mtp-", 0) == 0) return false;
+    // (projectors: mmproj-*.gguf, or *-mmproj.gguf as Google names them; drafters: mtp-*.gguf, dflash-*.gguf)
+    if (p.extension() != ".gguf" || f.find("mmproj") != std::string::npos || f.rfind("mtp-", 0) == 0 ||
+        f.rfind("dflash-", 0) == 0)
+      return false;
     const size_t k = f.find("-of-");  // split files: only part 1
     return k == std::string::npos || k < 6 || f.compare(k - 5, 5, "00001") == 0;
   };
@@ -418,7 +451,9 @@ static std::vector<ModelInfo> scan_models() {
       {"Inkling-2-Mini-UD-Q8_K_XL.gguf", {"inkling-2-mini", "inkling"}},
       // (the launchers' downloads (scripts/model-catalog.ps1): the ids these files had, with a shortcut)
       {"Inkling-2-Mini-UD-IQ4_XS.gguf", {"inkling-2-mini-ud-iq4_xs", "inkling"}},
-      {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", {"qwen4-35b-a3b", "qwen4"}}};
+      {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", {"qwen4-35b-a3b", "qwen4"}},
+      // (Unsloth's Muse Glimmer 1.5, the file the launchers download: its DFlash2 drafter and projector beside it)
+      {"Muse-Glimmer-1.5-30B-UD-IQ4_XS.gguf", {"muse-glimmer-1.5-30b", "glimmer"}}};
   std::vector<ModelInfo> out;
   for (size_t i = 0; i < cands.size(); ++i) {
     const Cand& c = cands[i];
@@ -435,6 +470,7 @@ static std::vector<ModelInfo> scan_models() {
     try {
       GgufFile g(m.path);
       m.arch = g.get_str("general.architecture", "?");
+      if (m.arch == "dflash") continue;  // (a DFlash2 / DSpark drafter GGUF, not a chat model)
       gsq = g.get_str("inferzero.expert_format", "") == "gsq2-v1";
       m.ctx_train = g.get_int(m.arch + ".context_length", 0);
       nextn = g.get_int(m.arch + ".nextn_predict_layers", 0);
@@ -503,12 +539,20 @@ static std::vector<ModelInfo> scan_models() {
     //  morning's "never released on this path"), for users to test. Its KL is within the limit (0.0133 sparse,
     //  docs/design-qwen4.md); speed is untuned, and the shared GEMM layer's version will replace this path)
     if (qwen4) m.note = qwen4_note();
+    // (Muse Glimmer 1.5: every feature checked on the laptop (KL 0.0019 against f32, the splits, vision, DFlash2, every
+    //  weight type on a tiny model), owners' cards not yet: QUEUE.md's Glimmer row, step 6)
+    m.supported = m.supported || m.arch == "muse-glimmer";
+    if (m.arch == "muse-glimmer") m.note = glimmer_note();
     (void)gsq;
     m.vision = mmproj;  // (Gemma 4 12B: gemma4uv; E2B / E4B: gemma4v)
     m.audio = audio;
     // (Qwen3.8 Flash Next: its MTP head in an mtp-*.gguf next to it, QUEUE F34; the engine checks the file)
-    // (DeepSeek-V4.1: its drafter is not supported yet)
-    m.mtp = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) || (nextn > 0 && m.arch != "deepseek41");
+    // (DeepSeek-V4.1: its drafter is not supported yet; models without an MTP block can still use a DFlash2 drafter)
+    const bool has_mtp_blk = ((m.arch == "gemma4" || m.arch == "qwen4exp") && drafter) ||
+                             (nextn > 0 && m.arch != "deepseek41");
+    m.dflash_only = !has_mtp_blk && m.arch != "gemma4" && m.arch != "deepseek41" &&
+                    m.arch != "inkling2" && m.arch != "inkling2_loop" && !find_dflash(c.path.string()).empty();
+    m.mtp = has_mtp_blk || m.dflash_only;
     const auto k = known.find(m.file);
     if (k != known.end()) {
       m.alias = k->second.first;
@@ -585,6 +629,7 @@ static std::vector<ModelInfo> scan_models() {
       ModelInfo e = m;
       e.base = m.alias;
       e.mtp = v.mtp;
+      if (m.dflash_only && v.mtp) e.draft = 2;  // (DFlash2 only: no MTP block to load)
       e.vision = v.vision;
       e.audio = v.vision && m.audio;  // (the audio encoder comes with the projector)
       // (a file whose id already ends in "-mtp" (a repository's MTP GGUF, Unsloth's): the variants' suffixes go on
@@ -602,7 +647,8 @@ static std::vector<ModelInfo> scan_models() {
     // a file with a DFlash2 drafter: its main variant also with one drafter only (to pick in Pi's /model)
     // (one used only on request: "-df" alone, the main variant being the MTP block's already)
     bool ask = false;
-    if (m.supported && all.back().base == m.alias && all[all.size() - vs.size()].mtp &&
+    // (not for a model without an MTP block: its "MTP block only" would be plain decoding, the -std entry)
+    if (m.supported && !m.dflash_only && all.back().base == m.alias && all[all.size() - vs.size()].mtp &&
         !find_dflash(m.path, &ask).empty()) {
       const ModelInfo main = all[all.size() - vs.size()];
       for (int d = ask ? 2 : 1; d <= 2; ++d) {
@@ -657,10 +703,43 @@ static bool dflash_fits(const Json& cfg, int64_t n_embd, int64_t n_layer, bool s
     if (!i.is_number() || i.as_int() < 0 || i.as_int() >= n_layer) return false;
   return same_version && !ids.empty();
 }
+static bool dflash_gguf_fits(const std::filesystem::path& p, int64_t n_embd, int64_t n_layer, int64_t n_vocab,
+                             const std::string& ver) {
+  const std::string fn = lower_ascii(p.filename().string());
+  if (lower_ascii(p.extension().string()) != ".gguf" || fn.find("dflash") == std::string::npos) return false;
+  try {
+    const GgufFile g(p.string());
+    if (g.get_str("general.architecture", "") != "dflash") return false;
+    if (!g.find("selector_hidden.weight") || !g.find("selector_predecessor.weight") ||
+        !g.find("selector_successor.weight"))
+      return false;
+    if (g.get_int("dflash.embedding_length", 0) != n_embd || g.get_int("dflash.attention.key_length", 128) != 128 ||
+        g.get_int("dflash.attention.value_length", 128) != 128)
+      return false;
+    const int64_t ntl = g.get_int("dflash.num_target_layers", 0);
+    if (ntl > 0 && ntl != n_layer) return false;
+    const auto& pred = g.get("selector_predecessor.weight");
+    if (n_vocab > 0 && (pred.dims.size() != 2 || (int64_t)pred.dims[1] < n_vocab ||
+                        (int64_t)pred.dims[1] > n_vocab + 4096))
+      return false;
+    const auto* tl = g.get_ints("dflash.target_layers");
+    if (!tl || tl->empty()) return false;
+    for (int64_t x : *tl)
+      if (x < 1 || x > n_layer) return false;
+    const std::string meta = lower_ascii(fn + " " + g.get_str("general.name", "") + " " +
+                                         g.get_str("general.basename", "") + " " +
+                                         g.get_str("general.base_model.0.name", ""));
+    const std::string dv = qwen_version(meta);
+    if (!ver.empty() && !dv.empty() && dv != ver) return false;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
 static std::string find_dflash(const std::string& model, bool* on_request) {
   namespace fs = std::filesystem;
   if (on_request) *on_request = false;
-  int64_t n_embd = 0, n_layer = 0;
+  int64_t n_embd = 0, n_layer = 0, n_vocab = 0;
   // (the model's Qwen version from its file name, else its general.name / basename: a drafter named for another
   //  version is skipped. 2026-12-04: Qwen4-35B-A3B loaded Qwen3.6-35B-A3B's drafter. No version in any of them: the
   //  shapes alone decide, as before, so a renamed file still finds its drafter)
@@ -669,40 +748,94 @@ static std::string find_dflash(const std::string& model, bool* on_request) {
     const GgufFile g(model);
     const std::string arch = g.get_str("general.architecture", "");
     n_embd = g.get_int(arch + ".embedding_length", 0);
-    n_layer = g.get_int(arch + ".block_count", 0) - g.get_int(arch + ".nextn_predict_layers", 0);
+    const int64_t loops = std::max<int64_t>(1, g.get_int(arch + ".num_loops", 1));
+    n_layer = (g.get_int(arch + ".block_count", 0) - g.get_int(arch + ".nextn_predict_layers", 0)) * loops;
+    if (const GgufTensor* te = g.find("token_embd.weight"); te && te->dims.size() >= 2) n_vocab = (int64_t)te->dims[1];
     if (ver.empty()) ver = qwen_version(g.get_str("general.name", ""));
     if (ver.empty()) ver = qwen_version(g.get_str("general.basename", ""));
   } catch (const std::exception&) {
     return "";
   }
   if (n_embd <= 0 || n_layer <= 0) return "";
+  std::error_code ec;
+  const std::string base = gguf_base_name(fs::path(model).filename().string());
+  // (a GGUF drafter in llama.cpp's form next to the model, as Unsloth's repositories put it (Muse Glimmer:
+  //  dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf): one whose name holds the model's base name first (a folder of several
+  //  models: Qwen3.6 35B and Qwen4 35B are as wide as each other), then Q8_0, then the newest; 2026-12-21)
+  {
+    fs::path best;
+    bool best_q8 = false, best_named = false;
+    fs::file_time_type best_t{};
+    std::vector<fs::directory_entry> beside = dir_list(fs::path(model).parent_path());
+    // (or in a folder "dflash" beside it: Unsloth moved Glimmer's there, #288)
+    for (const auto& f : dir_list(fs::path(model).parent_path() / "dflash")) beside.push_back(f);
+    for (const auto& f : beside) {
+      if (!f.is_regular_file(ec) || !dflash_gguf_fits(f.path(), n_embd, n_layer, n_vocab, ver)) continue;
+      const std::string fn = lower_ascii(f.path().filename().string());
+      const bool named = !base.empty() && fn.find(base) != std::string::npos;
+      const bool q8 = fn.find("q8_0") != std::string::npos;
+      const fs::file_time_type t = fs::last_write_time(f.path(), ec);
+      bool better = best.empty();
+      if (!better && named != best_named) better = named;
+      else if (!better && q8 != best_q8) better = q8;
+      else if (!better) better = t > best_t;
+      if (better) best = f.path(), best_named = named, best_q8 = q8, best_t = t;
+    }
+    if (!best.empty()) return best.lexically_normal().string();
+  }
   std::vector<std::string> dirs;
   if (!hf_hub_dir().empty()) dirs.push_back(hf_hub_dir());
   for (const auto& d : extra_model_dirs())
     if (folder_reachable(fs::path(d)) == 1) dirs.push_back(d);
-  std::error_code ec;
   for (const auto& dir : dirs) {
     fs::path best;
     fs::file_time_type best_t{};
-    bool best_ask = false;
+    bool best_ask = false, best_named = false, best_q8 = false;
+    auto consider = [&](const fs::path& p, bool ask, bool q8) {
+      const std::string fn = lower_ascii(p.filename().string());
+      const bool named = !base.empty() && fn.find(base) != std::string::npos;
+      const fs::file_time_type t = fs::last_write_time(p, ec);
+      // (named after the model first, then one that names its depth before one that does not, then Q8_0, then newest)
+      bool better = best.empty();
+      if (!better && named != best_named) better = named;
+      else if (!better && best_ask != ask) better = !ask;
+      else if (!better && q8 != best_q8) better = q8;
+      else if (!better) better = t > best_t;
+      if (better) best = p, best_t = t, best_ask = ask, best_named = named, best_q8 = q8;
+    };
+    auto consider_gguf = [&](const fs::path& p) {
+      if (!dflash_gguf_fits(p, n_embd, n_layer, n_vocab, ver)) return;
+      consider(p, false, lower_ascii(p.filename().string()).find("q8_0") != std::string::npos);
+    };
     for (const auto& d : dir_list(fs::path(dir))) {
       const std::string dn = lower_ascii(d.path().filename().string());
-      if (!d.is_directory(ec) || dn.rfind("models--", 0) != 0 || dn.find("dflash") == std::string::npos) continue;
+      if (d.is_regular_file(ec)) {
+        consider_gguf(d.path());
+        continue;
+      }
+      if (!d.is_directory(ec)) continue;
+      if (dn.rfind("models--", 0) != 0) {
+        for (const auto& e : dir_list(d.path()))
+          if (e.is_regular_file(ec)) consider_gguf(e.path());
+        continue;
+      }
+      if (dn.find("dflash") == std::string::npos) continue;
       const std::string dv = qwen_version(dn);
       if (!ver.empty() && !dv.empty() && dv != ver) continue;  // (a drafter for another Qwen version)
       for (const auto& s : dir_list(d.path() / "snapshots")) {
-        if (!fs::exists(s.path() / "model.safetensors", ec)) continue;
-        std::ifstream f(s.path() / "config.json", std::ios::binary);
-        Json cfg;
-        if (!f || !Json::try_parse(std::string(std::istreambuf_iterator<char>(f), {}), cfg) || !cfg.is_object()) continue;
-        bool arch = false;
-        for (const auto& a : cfg["architectures"].items()) arch = arch || a.str() == "DFlash2DraftModel";
-        bool ask = false;
-        if (!arch || !dflash_fits(cfg, n_embd, n_layer, !ver.empty() && dv == ver, &ask)) continue;
-        const fs::file_time_type t = fs::last_write_time(s.path(), ec);
-        // (one that names its depth before one that does not, then the newest)
-        if (best.empty() || (best_ask && !ask) || (best_ask == ask && t > best_t))
-          best = s.path(), best_t = t, best_ask = ask;
+        if (fs::exists(s.path() / "model.safetensors", ec)) {
+          std::ifstream f(s.path() / "config.json", std::ios::binary);
+          Json cfg;
+          if (f && Json::try_parse(std::string(std::istreambuf_iterator<char>(f), {}), cfg) && cfg.is_object()) {
+            bool arch = false;
+            for (const auto& a : cfg["architectures"].items()) arch = arch || a.str() == "DFlash2DraftModel";
+            bool ask = false;
+            if (arch && dflash_fits(cfg, n_embd, n_layer, !ver.empty() && dv == ver, &ask))
+              consider(s.path(), ask, false);
+          }
+        }
+        for (const auto& e : dir_list(s.path()))
+          if (e.is_regular_file(ec)) consider_gguf(e.path());
       }
     }
     if (!best.empty()) {
@@ -764,7 +897,7 @@ static std::string ctx_cache_file() {
 //  worked out in one mode is not reused in the other. Audit 2026-11-14. Only Flash Next files: the mode is theirs, and
 //  the other models' keys stay as they were now that it is on by default)
 static bool precise_model(const std::string& model, int opt_precise = -1) {  // (opt_precise: EngineOptions::fn_precise)
-  static const bool env = !getenv("ARC_FN_PRECISE") || atoi(getenv("ARC_FN_PRECISE")) != 0;
+  static const bool env = Engine::fn_mode_env() != 0;
   try {
     const GgufFile g(model);
     if (g.get_str("general.architecture", "") != "qwen4exp") return false;
@@ -786,6 +919,21 @@ static std::string hc_rows_tag(const std::string& model) {
   //  since a Q8_0 file's own blocks are used, 2026-12-11: 1 GiB less on the GSQ-RCO files)
   return std::string(Engine::hc_bf16_env() ? "|hcb" : "|hcq") + (Engine::hc_q8exact_env() ? "8f" : "");
 }
+// (precise mode with the int8 KV cache, Qwen4's default since 2026-12-22, Flash Next's with ARC_FN_PRECISE=2
+//  (Engine::fn_mode): in the context key and the saved states' folder, as ARC_KV8_PRECISE was, so a size
+//  worked out with the f16 cache is not reused)
+static bool kv8_model(const std::string& model, const EngineOptions& eo) {
+  const int m = eo.fn_precise >= 0 ? eo.fn_precise : Engine::fn_mode_env();
+  const bool own = m < 0 || m == Engine::kFnPreciseOwn;  // (the model's own default)
+  if (!eo.attn_int8 || (!own && m != 2)) return false;
+  try {
+    const GgufFile g(model);
+    const bool fn = g.get_str("general.architecture", "") == "qwen4exp";
+    return own ? qwen4_file(g) || (fn && Engine::fn_qwen4_env()) : fn;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
 static std::string ctx_key(const std::string& model, const EngineOptions& eo) {
   namespace fs = std::filesystem;
   std::error_code ec;
@@ -804,7 +952,10 @@ static std::string ctx_key(const std::string& model, const EngineOptions& eo) {
          (eo.h8_q2 >= 0 ? "q2" + std::to_string(eo.h8_q2) + "|" : std::string()) +
          // (--mtp-model: its head's experts are pinned on the GPU, a Q8_0 head about twice a Q4_0 one; audit 2026-11-17)
          (eo.mtp_model.empty() ? std::string() : "mm" + std::filesystem::path(eo.mtp_model).filename().string() + "|") +
-         (eo.min_chunk ? "/" + std::to_string(eo.min_chunk) : std::string()) + "|" + (eo.mtp ? "mtp" : "-") + "|" + (!eo.attn_int8 ? "f32" : precise_model(model, eo.fn_precise) ? "p16" : "i8") + "|" + std::to_string(device_global_mem()) +
+         (eo.min_chunk ? "/" + std::to_string(eo.min_chunk) : std::string()) + "|" + (eo.mtp ? "mtp" : "-") + "|" +
+         (!eo.attn_int8 ? "f32" : precise_model(model, eo.fn_precise) ? "p16" : "i8") +
+         (kv8_model(model, eo) ? "|kv8" : std::string()) +
+         "|" + std::to_string(device_global_mem()) +
          (eo.tp_size > 1 ? "|tp" + std::to_string(eo.tp_size) + sim : std::string()) +  // (a split: shard 0's memory)
          (eo.pp_size > 1 ? "|pp" + std::to_string(eo.pp_begin) + "-" + std::to_string(eo.pp_end) + "/" +
                                std::to_string(eo.pp_size) + sim : std::string()) +  // (a layer split: a stage's)
@@ -1351,7 +1502,8 @@ static AutoCtx mtp_trade_chunk(EngineOptions& eo, AutoCtx a, Probe probe, bool s
 // but took 2.5 GB of its expert cache. ARC_MOE_BIG_CHUNK=1: 16,384 first (cjm801's B390, #75: 1,166 -> 1,714 tok/s at
 // 16K), =0: off (4,096).
 // Qwen4 in its fast mode too since 2026-12-13, by the same rule: a B70 with every expert on the GPU, a 16K prompt 3,154
-// -> 3,344 tok/s (WitcherWanderer, #122), 1.19 GiB more buffers. Its precise mode has not been timed: 4,096
+// -> 3,344 tok/s (WitcherWanderer, #122), 1.19 GiB more buffers. Its precise mode has not been timed: 4,096. Flash
+// Next's fast mode the same with ARC_MOE_BIG_CHUNK=1 (2026-12-24; the switch did nothing there before)
 static int moe_big_chunk_env() {
   static const int v = getenv("ARC_MOE_BIG_CHUNK") ? atoi(getenv("ARC_MOE_BIG_CHUNK")) : -1;
   return v;
@@ -1361,8 +1513,11 @@ static bool moe_big_chunk_model(const std::string& model, int opt_precise) {
   try {
     const GgufFile g(model);
     if (g.get_str("inferzero.expert_format", "") == "gsq2-v1") return false;
-    if (qwen4_file(g)) return !precise_model(model, opt_precise);
-    return g.get_str("general.architecture", "") == "qwen35moe";
+    const std::string arch = g.get_str("general.architecture", "");
+    // (Qwen4 and Flash Next: the fast mode; Flash Next, not timed with it, only with the switch at 1)
+    if (arch == "qwen4exp")
+      return !precise_model(model, opt_precise) && (qwen4_file(g) || moe_big_chunk_env() == 1);
+    return arch == "qwen35moe";
   } catch (const std::exception&) {
     return false;
   }
@@ -1444,8 +1599,12 @@ static std::map<std::string, bool> model_words(const ModelInfo& m) {
   //  not MoE, Gemma, Flash Next or Qwen3; whether the GPU takes H8 is the launchers' PC words)
   // (moe_std, 2026-11-22: a standard Qwen MoE (qwen35moe: the 35B-A3B), not Flash Next or Gemma 4's: the layer
   //  split's model word, which Flash Next's "moe" would wrongly let in)
+  // (dflash, 2026-12-21: drafts with a DFlash2 GGUF and has no MTP block (Muse Glimmer): the MTP block's switches are
+  //  not its, and its Drafting is Off or DFlash2)
+  const bool glim = m.arch == "muse-glimmer";
   return {{"dense", !m.moe}, {"moe", m.moe}, {"moe_std", m.moe && m.arch == "qwen35moe"}, {"qsa", m.qsa},
-          {"flashnext", m.flashnext}, {"mtp", m.mtp}, {"h8", !m.moe && m.arch == "qwen35"}};
+          {"flashnext", m.flashnext}, {"mtp", m.mtp && !glim}, {"dflash", m.mtp && glim},
+          {"h8", !m.moe && m.arch == "qwen35"}};
 }
 static std::vector<ModelVariant> variants_of(const ModelInfo& m, const srvstart::OptionCatalog& cat) {
   std::vector<ModelVariant> out;
@@ -1494,7 +1653,8 @@ static bool apply_variant(EngineOptions& eo, const std::string& option, const st
   if (option == "qsa") eo.qsa = v != 0 ? 1 : 0;
   else if (option == "mtp_vocab") eo.mtp_vocab = std::max(0, v);
   else if (option == "h8_q2") eo.h8_q2 = v != 0 ? 1 : 0;
-  else if (option == "fn_precise") eo.fn_precise = value == "0" || value == "off" ? 0 : 1;  // (-fast:0, the fast mode)
+  else if (option == "fn_precise")  // (-fast:0, the fast mode; 1 f16 KV, 2 int8 KV, else the model's own)
+    eo.fn_precise = value == "0" || value == "off" ? 0 : value == "1" ? 1 : value == "2" ? 2 : Engine::kFnPreciseOwn;
   else return false;
   return true;
 }
@@ -1598,10 +1758,12 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       const bool gemma = m.arch == "gemma4";
       int64_t n_embd = 0;
       std::string pt;  // image projector type
+      bool qwen4 = false;
       try {
         const GgufFile g(m.path);
         n_embd = g.get_int(m.arch + ".embedding_length", 0);
         moe = moe || g.get_int(m.arch + ".expert_count", 0) > 0;  // (Gemma 4 26B-A4B)
+        qwen4 = qwen4_file(g);
       } catch (const std::exception&) {}
       if (m.vision) {
         std::error_code ec;
@@ -1613,14 +1775,18 @@ static int list_models(size_t speech = 0, int gpus = 1, const std::filesystem::p
       // (what the server runs: the chunk --ctx auto chose (a smaller one for --mtp's context, a MoE model's 8,192),
       //  else the engine's default (zero/engine.h max_chunk): DeepSeek-V4.1 1,024; Gemma 4's MoE 2,048;
       //  Flash Next 4,096 on a split or a
-      //  GPU of 20 GiB or more (an iGPU's 15), else 2,048; MoE 4,096; a dense model with weights in host memory 1,024;
+      //  GPU of 20 GiB or more (an iGPU's 15), else 2,048
+      //  (Qwen4 on an A770 / B580 4,096: src/prompt_plan.h hc_chunk); MoE 4,096;
+      //  a dense model with weights in host memory 1,024;
       //  resident decoded weights 512 on an iGPU or a card below 11 GiB, else 4,096. The repair list A1, 2026-11-22:
       //  this said "MoE 8192" while the server ran 4,096)
       const uint64_t gm = device_global_mem();
       const bool igpu = device_integrated();
-      const bool fn_4k = gpus > 1 || gm >= (igpu ? (15ull << 30) : (20ull << 30)), res_long = !igpu && gm >= (11ull << 30);
+      const bool res_long = !igpu && gm >= (11ull << 30);
+      const int hc = prompt_plan::hc_chunk(qwen4, gpus > 1, igpu, gm, zrt::pci_device_id());
       int chunk = a.chunk > 0 ? a.chunk : m.arch == "deepseek41" ? 1024
-                  : m.arch == "inkling2" || m.arch == "inkling2_loop" ? 512 : gemma && moe ? 2048 : m.arch == "qwen4exp" ? (fn_4k ? 4096 : 2048) : moe ? 4096
+                  : m.arch == "inkling2" || m.arch == "inkling2_loop" ? 512
+                  : gemma && moe ? 2048 : m.arch == "qwen4exp" ? hc : moe ? 4096
                   : a.host_gb > 0 ? 1024 : a.resident && !res_long ? 512 : 4096;
       if (gemma && m.vision) chunk = std::max(chunk, 2048);  // (an image is one chunk)
       d.set("chunk", chunk);
