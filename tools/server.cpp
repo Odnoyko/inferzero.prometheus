@@ -382,6 +382,11 @@ class Server {
     acquire(lk);
     f();
   }
+  // (yield: the idle server's turn at the cache; skipped while a request holds the engine, which balances itself)
+  void balance_if_idle() {
+    std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
+    if (lk.owns_lock() && XCache::active()) XCache::active()->balance();
+  }
   static bool reject_foreign_files(const HttpRequest& rq, const Json& body, HttpResponse& rs) {
     if (!rq.foreign) return false;
     for (const Json& m : body["messages"].items())
@@ -727,6 +732,7 @@ class Server {
   }
   // between two steps of a request in `slot`: a request starting, or one whose engine time is behind, goes first
   void take_turns(std::unique_lock<std::mutex>& lk, int slot) {
+    if (XCache::active()) XCache::active()->balance();
     if (slots_.size() < 2 || waiting_ == 0) return;
     SlotSrv& me = slots_[slot];
     const clk::time_point now = clk::now();
@@ -2016,6 +2022,16 @@ static int server_main(int argc, char** argv) {
       if (cur && cur->srv) cur->srv->with_engine(f);
       else f();
     };
+  if (XCache::yield_floor())
+    std::thread([&] {
+      for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        std::shared_lock<std::shared_mutex> lk(swap_mu, std::try_to_lock);
+        if (!lk.owns_lock() || !cur || !cur->srv) continue;
+        try { cur->srv->balance_if_idle(); }
+        catch (const std::exception& e) { LOG_WRN("inferzero: yield: %s\n", e.what()); }
+      }
+    }).detach();
   // the catalog entry a request's "model" names (alias, org/repo name or file), rescanning once for new downloads
   // names no catalog entry has (clients send their own: "gpt-4o", "claude-..."): the request stays on the loaded model,
   // and for a minute it takes neither the exclusive lock (it would wait for every running request) nor a rescan

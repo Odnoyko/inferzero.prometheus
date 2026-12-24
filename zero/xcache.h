@@ -259,6 +259,7 @@ struct XCache {
     std::vector<int> key, prev, next;  // slot -> layer * NE + expert; LRU list (head = most recent)
     int head = -1, tail = -1;
     std::vector<void*> chunks;
+    int want = 0;  // (yield: slots set_cache gave it; grow() goes back up to this)
   };
   std::vector<Pool> pools;
   std::vector<int> pool_of;   // layer -> pool (-1: not a MoE layer)
@@ -483,6 +484,94 @@ struct XCache {
     hits += used;
   }
   bool in_shrink_ = false;  // (shrink's own copies out of memory: imm() -> flush -> the hook -> not again)
+  // ---- yield (ARC_YIELD_MB=N, Linux): keep N MB of the card free for other programs. On xe a full card gives no
+  // out-of-memory error, buffers are silently moved to system memory, so the oom_hook never runs: the free memory is
+  // read from the dmem cgroup instead; short of N the cache shrinks, with room to spare it grows back.
+  // Call only with the engine lock held, between two steps.
+  bool yielding_ = false;
+  std::chrono::steady_clock::time_point yield_seen_{}, yield_calm_{};
+  static uint64_t yield_floor() {
+    static const uint64_t v = getenv("ARC_YIELD_MB") ? (uint64_t)atoll(getenv("ARC_YIELD_MB")) << 20 : 0;
+    return v;
+  }
+  // (the pieces the cache is allocated and given back in: smaller with yield, so every pool has some to give)
+  static uint64_t piece_bytes() { return yield_floor() ? 256ull << 20 : 1ull << 30; }
+  static bool dmem_vram(const char* path, uint64_t& out) {
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    char name[256];
+    unsigned long long v;
+    bool ok = false;
+    while (!ok && fscanf(f, "%255s %llu", name, &v) == 2)
+      if (strstr(name, "/vram")) out = v, ok = true;
+    fclose(f);
+    return ok;
+  }
+  static bool dmem_free(uint64_t& free_bytes) {
+    uint64_t cap = 0, cur = 0;
+    if (!dmem_vram("/sys/fs/cgroup/dmem.capacity", cap) || !dmem_vram("/sys/fs/cgroup/dmem.current", cur)) return false;
+    free_bytes = cap > cur ? cap - cur : 0;
+    return true;
+  }
+  // one piece (<= 1 GiB) of a shrunk pool back; false when nothing is missing or the allocation failed
+  bool grow() {
+    Pool* P = nullptr;
+    for (auto& Q : pools)
+      if (Q.n < Q.want && (!P || Q.rec > P->rec)) P = &Q;
+    if (!P || in_shrink_) return false;
+    try { join(); } catch (const std::exception&) {}
+    fill_drain();
+    wait_ens(0);
+    wait_ens(1);
+    zrt::sync();
+    const int per = (int)std::max<uint64_t>(1, piece_bytes() / P->rec);
+    const int k = std::min(per, P->want - P->n);
+    const uint64_t bytes = (uint64_t)k * P->rec + 65536;
+    char* b = nullptr;
+    const bool was = zrt::oom_throws;
+    zrt::oom_throws = true;
+    in_shrink_ = true;  // (no shrink from inside this allocation)
+    try { b = (char*)zrt::device_alloc(bytes); } catch (const std::exception&) {}
+    in_shrink_ = false;
+    zrt::oom_throws = was;
+    if (!b) return false;
+    P->chunks.push_back(b);
+    for (int j = 0; j < k; ++j) P->addr.push_back(b + (size_t)j * P->rec);
+    P->n += k;
+    P->key.resize(P->n, -1);
+    P->prev.resize(P->n, -1);
+    P->next.resize(P->n, -1);
+    cache_bytes += (uint64_t)k * P->rec;
+    zlog::eprintf("inferzero: yield: room again: expert cache grown by %.2f GiB to %.2f GiB\n",
+                  bytes / 1073741824.0, cache_bytes / 1073741824.0);
+    return true;
+  }
+  void balance() {
+    const uint64_t floor = yield_floor();
+    if (!floor) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - yield_seen_ < std::chrono::milliseconds(250)) return;
+    yield_seen_ = now;
+    uint64_t free_bytes = 0;
+    if (!dmem_free(free_bytes)) return;
+    if (free_bytes < floor) {
+      yield_calm_ = now;
+      yielding_ = true;
+      try {
+        for (int i = 0; i < 8 && free_bytes < floor && shrink(); ++i)
+          if (!dmem_free(free_bytes)) break;
+      } catch (...) {
+        yielding_ = false;
+        throw;
+      }
+      yielding_ = false;
+    } else if (free_bytes < floor + (1280ull << 20)) {
+      yield_calm_ = now;  // (not room enough for a whole piece and some to spare)
+    } else if (now - yield_calm_ > std::chrono::seconds(20)) {
+      yield_calm_ = now;
+      grow();
+    }
+  }
   bool shrink() {
     const zrt::WhyDefault why_("expert cache: shrink");  // (ARC_LAUNCH_STATS: its waits and cuts by cause)
     if (in_shrink_) return false;
@@ -502,12 +591,12 @@ struct XCache {
     settle_imm();  // (complement mode: the demotions out of the slots given back below have run; nothing waits now)
     Pool* P = nullptr;
     for (auto& Q : pools) {
-      const int per = (int)std::max<uint64_t>(1, (1ull << 30) / Q.rec);
+      const int per = (int)std::max<uint64_t>(1, piece_bytes() / Q.rec);
       const int s0 = (int)(Q.chunks.size() - 1) * per;
       if (Q.chunks.size() >= 2 && s0 >= nloc() && (!P || Q.n * Q.rec > P->n * P->rec)) P = &Q;
     }
     if (!P) return false;
-    const int per = (int)std::max<uint64_t>(1, (1ull << 30) / P->rec);
+    const int per = (int)std::max<uint64_t>(1, piece_bytes() / P->rec);
     const int s0 = (int)(P->chunks.size() - 1) * per;
     char* base = (char*)P->chunks.back();
     const uint64_t bytes = (uint64_t)(P->n - s0) * P->rec + 65536;
@@ -561,8 +650,9 @@ struct XCache {
     const uint64_t lo = (uint64_t)base, hi = lo + bytes;
     for (size_t i = 0; i < (size_t)(NL + 1) * NE; ++i)
       if (xaddr[i] >= lo && xaddr[i] < hi) xaddr[i] = (uint64_t)big->addr[0];
-    LOG_ERR("inferzero: the GPU ran out of memory (other programs use the shared GPU memory too): expert "
-                    "cache reduced by %.2f GiB to %.2f GiB\n", bytes / 1073741824.0, cache_bytes / 1073741824.0);
+    zlog::eprintf("inferzero: %s: expert cache reduced by %.2f GiB to %.2f GiB\n",
+                  yielding_ ? "yield: GPU memory given to the system" : "the GPU ran out of memory",
+                  bytes / 1073741824.0, cache_bytes / 1073741824.0);
     return true;
   }
 
@@ -656,7 +746,8 @@ struct XCache {
     for (size_t p = 0; p < pools.size(); ++p) {
       Pool& P = pools[p];
       P.n = G.n[p];
-      const int per = (int)std::max<uint64_t>(1, (1ull << 30) / P.rec);
+      P.want = P.n;
+      const int per = (int)std::max<uint64_t>(1, piece_bytes() / P.rec);
       for (int s0 = 0; s0 < P.n; s0 += per) {
         const int k = std::min(per, P.n - s0);
         // (+64 KB: the expert kernels' block reads run a little past the end of an expert's last row, as inferzero's
